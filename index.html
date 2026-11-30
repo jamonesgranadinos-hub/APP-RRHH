@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-11-24 a</p>
+<p class="version">Versión 2026-11-30 a</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -632,20 +632,35 @@ const minutos = (p,l) => { if(!p||!l) return 0; const [a,b]=p.split(":").map(Num
 const duracion = m => { const h=Math.floor(m/60), r=m%60; return h&&r?`${h} h ${r} min`:h?`${h} h`:`${r} min`; };
 const detHoras = a => `${fc(a.desde)} · de ${a.salida} a ${a.vuelta} · <strong>${duracion(minutos(a.salida,a.vuelta))}</strong>`;
 const finAus = a => a.hasta || "9999-12-31";   // baja sin fecha de fin: sigue abierta
+function formEditarAus(a){
+  const baja = a.tipo==="baja", obl = a.tipo==="falta"||a.tipo==="permiso";
+  return `<form data-f="editarAus" data-id="${a.id}" style="margin-top:12px">
+    <div class="fila">
+      <label class="campo"><span>${baja?"Primer día de baja":"Desde"}</span><input type="date" name="desde" value="${a.desde}" required></label>
+      <label class="campo"><span>${baja?"Último día de baja":"Hasta"}</span><input type="date" name="hasta" value="${a.hasta||""}" min="${a.desde}"></label>
+    </div>
+    ${baja?`<p class="muted small" style="margin-top:6px">Deja vacío el último día si sigue de baja.</p>`:""}
+    <label class="campo" style="margin-top:10px"><span>Motivo${obl?"":" (opcional)"}</span><input type="text" name="motivo" value="${esc(a.motivo||"")}" ${obl?"required":""}></label>
+    <div id="errEdAus" style="margin-top:8px"></div>
+    <div class="acciones" style="margin-top:10px"><button class="btn chico">Guardar cambios</button><button type="button" class="enlace" data-a="cancelarEdAus">Cancelar</button></div>
+  </form>`;
+}
+const botonEditarAus = a => ["baja","permiso","falta"].includes(a.tipo) && vista.editAus!==a.id ? `<button class="btn sec chico" data-a="editarAus" data-id="${a.id}">Modificar</button>` : "";
 function lineaAus(a, conNombre){
   if(!a.hasta){
     const llevan = a.desde<=S.hoy ? dias(a.desde,S.hoy).length : 0;
     const cerrando = vista.cerrando===a.id;
     return `<li><div class="q"><strong>${conNombre?esc(emp(a.emp).nombre):TIPOS[a.tipo]}</strong>
       <span class="small">Desde el ${fc(a.desde)} · <strong>sin fecha de fin</strong>${llevan?` · lleva ${dd(llevan)}`:""}</span>${a.motivo?`<span class="muted small">Motivo: ${esc(a.motivo)}</span>`:""}
+      ${vista.editAus===a.id?formEditarAus(a):""}
       ${cerrando?`<form data-f="cerrarBaja" data-id="${a.id}" style="margin-top:10px;display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap"><label class="campo" style="width:200px"><span>Último día de baja</span><input type="date" name="fin" min="${a.desde}" value="${S.hoy>=a.desde?S.hoy:a.desde}" required></label><button class="btn chico">Guardar fecha de fin</button><button type="button" class="enlace" data-a="cancelarCierre">Cancelar</button></form>`:""}</div>
-      <div class="acciones"><span class="chip no">${TIPOS[a.tipo]} abierta</span>${cerrando?"":`<button class="btn sec chico" data-a="cerrarBaja" data-id="${a.id}">Poner fecha de fin</button>`}<button class="enlace rojo" data-a="quitarAus" data-id="${a.id}">Borrar</button></div></li>`;
+      <div class="acciones"><span class="chip no">${TIPOS[a.tipo]} abierta</span>${cerrando||vista.editAus===a.id?"":`<button class="btn sec chico" data-a="cerrarBaja" data-id="${a.id}">Poner fecha de fin</button>`}${cerrando?"":botonEditarAus(a)}<button class="enlace rojo" data-a="quitarAus" data-id="${a.id}">Borrar</button></div></li>`;
   }
   const det = a.tipo==="retraso" ? `${fc(a.desde)} · llegó a las ${a.llegada} (entrada ${a.prevista}) · <strong>${minutos(a.prevista,a.llegada)} min</strong>` :
     a.tipo==="horas" ? `${detHoras(a)} · ${esc(a.categoria)}${a.origen==="empleado"?" · avisó el empleado":""}` :
     `${rango(a.desde,a.hasta)} · ${dd(dias(a.desde,a.hasta).length)} naturales`;
-  return `<li><div class="q"><strong>${conNombre?esc(emp(a.emp).nombre):TIPOS[a.tipo]}</strong><span class="small">${det}</span>${a.motivo?`<span class="muted small">Motivo: ${esc(a.motivo)}</span>`:""}</div>
-  <div class="acciones"><span class="chip ${a.tipo==="retraso"||a.tipo==="horas"?"pend":"no"}">${TIPOS[a.tipo]}</span><button class="enlace rojo" data-a="quitarAus" data-id="${a.id}">Borrar</button></div></li>`;
+  return `<li><div class="q"><strong>${conNombre?esc(emp(a.emp).nombre):TIPOS[a.tipo]}</strong><span class="small">${det}</span>${a.motivo?`<span class="muted small">Motivo: ${esc(a.motivo)}</span>`:""}${vista.editAus===a.id?formEditarAus(a):""}</div>
+  <div class="acciones"><span class="chip ${a.tipo==="retraso"||a.tipo==="horas"?"pend":"no"}">${TIPOS[a.tipo]}</span>${botonEditarAus(a)}<button class="enlace rojo" data-a="quitarAus" data-id="${a.id}">Borrar</button></div></li>`;
 }
 function formHoras(conEmpleado){
   return `<div class="fila">
@@ -899,7 +914,9 @@ document.addEventListener("click", ev=>{
     case "fmedio": vista.fmedio=b.dataset.v||null; vista.sim={fdesde:vista.sim.fdesde}; render(); break;
     case "pmedio": vista.pmedio=b.dataset.v||null; vista.sim={pdesde:vista.sim.pdesde}; render(); break;
     case "mes": vista.mes=b.dataset.v; render(); break;
-    case "cerrarBaja": vista.cerrando=id; render(); break;
+    case "cerrarBaja": vista.cerrando=id; vista.editAus=null; render(); break;
+    case "editarAus": vista.editAus=id; vista.cerrando=null; render(); break;
+    case "cancelarEdAus": vista.editAus=null; render(); break;
     case "cancelarCierre": vista.cerrando=null; render(); break;
     case "franja": vista.franja=b.dataset.v; render(); break;
     case "medio": vista.medio=b.dataset.v==="1"; vista.sim={desde:vista.sim.desde}; render(); break;
@@ -989,6 +1006,11 @@ document.addEventListener("submit", async ev=>{
     const id=f.dataset.id, medio=!!vista.pmedio, desde=d.pdesde, hasta=medio?d.pdesde:(d.phasta||d.pdesde);
     const c=explicar(desde,hasta,medio,vista.pmedio,ANIO>ANIO_INICIO); if(c.error||!c.dias) return;
     if(await hacer("vacacionesAprobadas",{emp:id, desde, hasta, medio, franja:vista.pmedio, origen:"previa", anio:ANIO},j=>msjPasan("Vacaciones apuntadas como aprobadas", j))) { vista.sim={}; render(); }
+    return;
+  }
+  if(tipo==="editarAus"){
+    if(d.hasta && d.hasta<d.desde){ err("errEdAus","La fecha final es anterior a la inicial."); return; }
+    if(await hacer("editarAus",{id:f.dataset.id, desde:d.desde, hasta:d.hasta, motivo:d.motivo},"Fechas modificadas")) { vista.editAus=null; render(); }
     return;
   }
   if(tipo==="cerrarBaja"){ vista.cerrando=null; hacer("cerrarBaja",{id:f.dataset.id, fin:d.fin},`Baja cerrada: último día el ${fl(d.fin)}`); return; }

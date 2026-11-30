@@ -20,7 +20,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-11-24 a';
+const VERSION_SERVIDOR = '2026-11-30 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -563,6 +563,19 @@ const ADMIN_ = {
   quitarAus(ses, p) { borrarFila_(HOJA.aus, p.id); },
   visto(ses, p) { const r = buscar_(HOJA.aus, p.id); r.hoja.getRange(r.f.fila, 16).setValue('Sí'); },
   cerrarBaja(ses, p) { const r = buscar_(HOJA.aus, p.id); r.hoja.getRange(r.f.fila, 7).setValue(fechaValida_(p.fin)); },
+  /** Cambia las fechas (y el motivo) de una baja, permiso o falta ya apuntada. Una baja puede quedar otra vez sin fecha de fin. */
+  editarAus(ses, p) {
+    const r = buscar_(HOJA.aus, p.id), tipo = TIPO_I[r.f[4]];
+    if (['baja', 'permiso', 'falta'].indexOf(tipo) < 0) throw new Error('Este registro no se puede modificar: bórralo y apúntalo de nuevo.');
+    const desde = fechaValida_(p.desde);
+    const hasta = p.hasta ? fechaValida_(p.hasta) : (tipo === 'baja' ? '' : desde);
+    if (hasta && hasta < desde) throw new Error('La fecha final es anterior a la inicial.');
+    const motivo = texto_(p.motivo);
+    if ((tipo === 'falta' || tipo === 'permiso') && !motivo) throw new Error('Indica el motivo.');
+    r.hoja.getRange(r.f.fila, 2).setValue(Number(desde.slice(0, 4)));
+    r.hoja.getRange(r.f.fila, 6, 1, 2).setValues([[desde, hasta]]);
+    r.hoja.getRange(r.f.fila, 14).setValue(motivo);
+  },
   festivo(ses, p) {
     const fecha = fechaValida_(p.fecha), t = tabla_(HOJA.fest);
     if (t.filas.some(f => fecha_(f[0]) === fecha)) throw new Error('Ese día ya es festivo.');
