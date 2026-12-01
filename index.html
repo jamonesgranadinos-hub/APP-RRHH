@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-01 a</p>
+<p class="version">Versión 2026-12-01 b</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -336,7 +336,7 @@ function notaReparto(id, a, dias){
   return q<=0 ? ` Ya no le quedan días de ${a}: ${v(dias)} de ${a+1}.`
     : ` Le ${q===0.5||q===1?"queda":"quedan"} ${ddm(q)} de ${a}: ${ddm(q)} ${v(q)} de ${a} y ${ddm(dias-q)} de ${a+1}.`;
 }
-const msjPasan = (base, j) => base + (j && j.pasan ? `. ${j.pasan===0.5?"Medio día cuenta":j.pasan===1?"1 día cuenta":`${n(j.pasan)} días cuentan`} para ${j.anio}` : "");
+const msjPasan = (base, j) => base + (j && j.pasan ? `. ${j.pasan===0.5?"Medio día cuenta":j.pasan===1?"1 día cuenta":`${n(j.pasan)} días cuentan`} para ${j.anio}` : "") + (j && j.delAnterior ? `. ${n(j.delAnterior)} de los días que le quedaban de ${j.anioAnterior}` : "");
 const desglose = (s,a=ANIO) => {
   if(a===ANIO_INICIO) return s.extra?` (${n(s.base)} al empezar + ${n(s.extra)} extra)`:` (los que tenías al empezar con la app)`;
   const p=[`${DIAS_ANUALES} del año`]; if(s.arrastre) p.push(`${n(s.arrastre)} sin gastar de ${a-1}`); if(s.extra) p.push(`${n(s.extra)} extra`);
@@ -358,7 +358,8 @@ function saldo(id, a=ANIO){
   const pend = vs.filter(v=>v.estado==="pendiente").reduce((a,v)=>a+valor(v),0);
   let disf=0, fut=0; apro.forEach(v=>{const [p,f]=partir(v); disf+=p; fut+=f;});
   const reserva = Math.max(0, DIAS_FIJOS - fijos);
-  const pedir = total - Math.max(DIAS_FIJOS,fijos) - pedidos - pend;
+  const arrastrePedir = a>ANIO_INICIO ? Math.max(0, saldo(id, a-1).pedir) : 0;   // del año anterior, solo lo que queda libre de verdad
+  const pedir = total - arrastre + arrastrePedir - Math.max(DIAS_FIJOS,fijos) - pedidos - pend;
   return {total, base, extra, arrastre, fijos, fijosObj:DIAS_FIJOS, sinCargar, pedidos, pend, disf, fut, reserva, pedir, quedan: total - disf};
 }
 function solapa(id, desde, hasta, excluir, franja){
@@ -406,7 +407,7 @@ const chipEstado = v => v.origen==="admin" ? `<span class="chip fijo">Fijo</span
   v.estado==="aprobada" ? `<span class="chip ok">Aprobada</span>` :
   v.estado==="pendiente" ? `<span class="chip pend">Pendiente</span>` : `<span class="chip no">Rechazada</span>`;
 const lineaVac = (v, acciones="") => `<li><div class="q"><strong>${rango(v.desde,v.hasta)}</strong>
-  <span class="muted small">${v.medio?tMedio(v):dd(valor(v))}${v.origen==="admin"?" · asignados por el administrador":v.origen==="previa"?" · aprobadas antes de la app":v.origen==="dada"?" · dadas por el administrador":v.origen==="regalo"?" · día regalado, no se descuenta":""}${anioVac(v)!==+v.desde.slice(0,4)?` · días adelantados, cuentan para ${anioVac(v)}`:""}${v.motivoRechazo?` · Motivo: ${esc(v.motivoRechazo)}`:""}</span></div>
+  <span class="muted small">${v.medio?tMedio(v):dd(valor(v))}${v.origen==="admin"?" · asignados por el administrador":v.origen==="previa"?" · aprobadas antes de la app":v.origen==="dada"?" · dadas por el administrador":v.origen==="regalo"?" · día regalado, no se descuenta":""}${anioVac(v)>+v.desde.slice(0,4)?` · días adelantados, cuentan para ${anioVac(v)}`:anioVac(v)<+v.desde.slice(0,4)?` · se gastan de los días que quedaban de ${anioVac(v)}`:""}${v.motivoRechazo?` · Motivo: ${esc(v.motivoRechazo)}`:""}</span></div>
   <div class="acciones">${chipEstado(v)}${acciones}</div></li>`;
 
 function toast(t){ const el=document.getElementById("toast"); el.textContent=t; el.classList.add("ver"); clearTimeout(toast.t); toast.t=setTimeout(()=>el.classList.remove("ver"),2600); }
@@ -435,12 +436,15 @@ function vAcceso(){
 /* ============ Pantalla del empleado ============ */
 function vEmpleado(id){
   const e = emp(id), s = saldo(id);
-  const vs = S.vac.filter(v=>v.emp===id && anioVac(v)===ANIO).sort((a,b)=>a.desde.localeCompare(b.desde));
+  const vs = S.vac.filter(v=>v.emp===id && (anioVac(v)===ANIO || (anioVac(v)<ANIO && delAnio(v.desde)))).sort((a,b)=>a.desde.localeCompare(b.desde));
   const proximas = vs.filter(v=>v.hasta>=S.hoy || v.estado!=="aprobada");
   const disfrutadas = vs.filter(v=>v.estado==="aprobada" && v.desde<S.hoy);
   const sim = vista.sim;
   const c = explicar(sim.desde, sim.hasta, vista.medio);
   const exceso = c.dias && c.dias > s.pedir;
+  // si le quedan días del año anterior, la solicitud se gasta primero de esos
+  const previos = ANIO>ANIO_INICIO && !(ANIO-1===ANIO_INICIO && S.inicial[id]==null) ? Math.max(0, saldo(id, ANIO-1).pedir) : 0;
+  const notaPrevios = c.dias && previos>0 ? (c.dias<=previos ? ` Se descuentan de los que te quedan de ${ANIO-1}.` : ` ${n(previos)} se descuentan de los que te quedan de ${ANIO-1} y ${n(c.dias-previos)} de ${ANIO}.`) : "";
   const fijosVs = vs.filter(v=>v.origen==="admin");
   return `
   ${volverInicio()}
@@ -474,7 +478,7 @@ function vEmpleado(id){
           ${vista.medio?"":`<label class="campo"><span>Hasta</span><input type="date" name="hasta" min="${sim.desde||ANIO+"-01-01"}" max="${ANIO}-12-31" value="${sim.hasta||""}" data-sim></label>`}
         </div>
         ${ANIOS.length>1?`<p class="muted small" style="margin-top:8px">Puedes pedir días de ${ANIOS.slice(ANIOS.indexOf(Math.max(ANIOS[0], +S.hoy.slice(0,4)))).join(" y de ")}: al elegir la fecha, la app pasa sola al año que toca.</p>`:""}
-        <div class="calc" id="calc">${c.error?`<div class="aviso mal">${c.error}</div>`:exceso?`<div class="aviso mal">${c.texto} Solo te quedan ${dd(Math.max(0,s.pedir))} para pedir.</div>`:c.texto?`<div class="aviso ok">${c.texto}</div>`:`<span class="muted small">Elige las fechas y verás cuántos días laborables gastas. Fines de semana y festivos no cuentan.</span>`}</div>
+        <div class="calc" id="calc">${c.error?`<div class="aviso mal">${c.error}</div>`:exceso?`<div class="aviso mal">${c.texto} Solo te quedan ${dd(Math.max(0,s.pedir))} para pedir.</div>`:c.texto?`<div class="aviso ok">${c.texto}${notaPrevios}</div>`:`<span class="muted small">Elige las fechas y verás cuántos días laborables gastas. Fines de semana y festivos no cuentan.</span>`}</div>
         <button class="btn" style="margin-top:14px" ${(!c.dias||c.error||exceso)?"disabled":""}>Enviar solicitud</button>
       </form>
     </div>
@@ -539,7 +543,7 @@ function tSolicitudes(){
   <ul class="lista" style="margin-bottom:36px">${avisos.length?avisos.map(a=>`<li><div class="q"><strong>${esc(emp(a.emp).nombre)}</strong><span>${detHoras(a)}</span><span class="muted small">${esc(a.categoria)}${a.motivo?` · ${esc(a.motivo)}`:""}</span></div>
     <div class="acciones"><button class="btn chico" data-a="visto" data-id="${a.id}">Enterado</button></div></li>`).join(""):`<li class="vacio">No hay avisos nuevos.</li>`}</ul>
   <h2>Vacaciones por aprobar</h2>
-  <ul class="lista">${pend.length?pend.map(v=>{ const e=emp(v.emp), s=saldo(v.emp, +v.desde.slice(0,4)), otros=quienFalta(v);
+  <ul class="lista">${pend.length?pend.map(v=>{ const e=emp(v.emp), s=saldo(v.emp, anioVac(v)), otros=quienFalta(v);
     const rech = vista.rechazando===v.id;
     return `<li><div class="q"><strong>${esc(e.nombre)}</strong>
       <span>${rango(v.desde,v.hasta)} · ${v.medio?tMedio(v).toLowerCase():dd(valor(v))}${(()=>{ const f=Math.round((D(v.desde)-D(S.hoy))/864e5); return f<0?` · <strong style="color:var(--grana)">ya ha empezado</strong>`:f<=15?` · <strong style="color:var(--grana)">${f===0?"empieza hoy":f===1?"empieza mañana":`empieza en ${f} días`}</strong>`:` · empieza en ${f} días`; })()}</span>
@@ -1025,7 +1029,7 @@ document.addEventListener("submit", async ev=>{
     const desde=d.desde, hasta=vista.medio?d.desde:(d.hasta||d.desde);
     const c=explicar(desde,hasta,vista.medio); if(c.error||!c.dias) return;
     if(solapa(s.id,desde,hasta,null,vista.medio?vista.franja:null)){ toast("Ya tienes vacaciones o una solicitud en esas fechas"); return; }
-    if(await hacer("pedir",{desde, hasta, medio:vista.medio, franja:vista.franja},"Solicitud enviada al administrador")) { vista.sim={}; render(); }
+    if(await hacer("pedir",{desde, hasta, medio:vista.medio, franja:vista.franja},j=>"Solicitud enviada al administrador"+(j&&j.delAnterior?`. Se gasta primero de tus días de ${j.anioAnterior}`:""))) { vista.sim={}; render(); }
     return;
   }
   if(tipo==="rechazar"){ vista.rechazando=null; hacer("rechazar",{id:f.dataset.id, motivo:d.m},"Solicitud rechazada"); return; }

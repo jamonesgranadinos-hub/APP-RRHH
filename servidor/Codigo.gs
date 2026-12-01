@@ -20,7 +20,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-11-30 a';
+const VERSION_SERVIDOR = '2026-12-01 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -258,7 +258,9 @@ function saldo_(D, id, a) {
   const fijos = apro.filter(v => v.origen === 'admin').reduce((t, v) => t + v.dias, 0);
   const pedidos = apro.filter(v => v.origen !== 'admin').reduce((t, v) => t + v.dias, 0);
   const pend = vs.filter(v => v.estado === 'pendiente').reduce((t, v) => t + v.dias, 0);
-  return { total, fijos, pedidos, pend, pedir: total - Math.max(fijosObj, fijos) - pedidos - pend };
+  // para pedir, del año anterior solo se arrastra lo que de verdad queda libre (sin contar lo ya pedido y pendiente)
+  const arrastrePedir = a > CFG.ANIO_INICIO ? Math.max(0, saldo_(D, id, a - 1).pedir) : 0;
+  return { total, fijos, pedidos, pend, pedir: total - arrastre + arrastrePedir - Math.max(fijosObj, fijos) - pedidos - pend };
 }
 function sobrante_(D, id, a) { if (a < CFG.ANIO_INICIO) return 0; const s = saldo_(D, id, a); return Math.max(0, s.total - s.fijos - s.pedidos); }
 
@@ -299,24 +301,34 @@ function laborablesLista_(desde, hasta, festivos) {
  * cuenta como días adelantados del año siguiente (las mismas fechas, apuntadas al año siguiente).
  * Si le queda medio día, ese día se parte: la mañana para este año y la tarde para el siguiente.
  */
+/** Parte unas vacaciones: los primeros "cuantos" días laborables cuentan para anioA y el resto para anioB (medio día si hace falta). */
+function partirDias_(D, base, cuantos, anioA, anioB) {
+  if (cuantos >= base.dias) return [Object.assign({}, base, { anio: anioA })];
+  if (cuantos <= 0 || base.medio) return [Object.assign({}, base, { anio: anioB })];
+  const L = laborablesLista_(base.desde, base.hasta, D.festivos);
+  const k = Math.floor(cuantos), partir = cuantos - k >= 0.5, trozos = [];
+  if (k > 0) trozos.push(Object.assign({}, base, { anio: anioA, hasta: L[k - 1], medio: false, franja: null, dias: k }));
+  if (partir) {
+    trozos.push(Object.assign({}, base, { anio: anioA, desde: L[k], hasta: L[k], medio: true, franja: 'mañana', dias: 0.5 }));
+    trozos.push(Object.assign({}, base, { anio: anioB, desde: L[k], hasta: L[k], medio: true, franja: 'tarde', dias: 0.5 }));
+  }
+  const resto = L.slice(k + (partir ? 1 : 0));
+  if (resto.length) trozos.push(Object.assign({}, base, { anio: anioB, desde: resto[0], hasta: base.hasta, medio: false, franja: null, dias: resto.length }));
+  return trozos;
+}
+/** Días del año anterior que el empleado aún puede gastar (lo que le queda libre, sin lo ya pedido). */
+function quedanAnterior_(D, id, anio) {
+  const a = anio - 1;
+  if (a < CFG.ANIO_INICIO || (a === CFG.ANIO_INICIO && D.inicial[id] == null)) return 0;
+  return Math.max(0, saldo_(D, id, a).pedir);
+}
 function repartirAnios_(D, v) {
   const a = v.anio || Number(v.desde.slice(0, 4));
   const base = Object.assign({}, v, { anio: a });
   if (v.origen === 'regalo' || !(v.dias > 0)) return [base];
   if (a === CFG.ANIO_INICIO && D.inicial[v.emp] == null) return [base];   // sin los días de arranque cargados no se sabe cuántos quedan
   const s = saldo_(D, v.emp, a), quedan = Math.max(0, s.total - s.fijos - s.pedidos);
-  if (quedan >= v.dias) return [base];
-  if (quedan <= 0 || v.medio) return [Object.assign({}, base, { anio: a + 1 })];
-  const L = laborablesLista_(v.desde, v.hasta, D.festivos);
-  const k = Math.floor(quedan), partir = quedan - k >= 0.5, trozos = [];
-  if (k > 0) trozos.push(Object.assign({}, base, { hasta: L[k - 1], medio: false, franja: null, dias: k }));
-  if (partir) {
-    trozos.push(Object.assign({}, base, { desde: L[k], hasta: L[k], medio: true, franja: 'mañana', dias: 0.5 }));
-    trozos.push(Object.assign({}, base, { anio: a + 1, desde: L[k], hasta: L[k], medio: true, franja: 'tarde', dias: 0.5 }));
-  }
-  const resto = L.slice(k + (partir ? 1 : 0));
-  if (resto.length) trozos.push(Object.assign({}, base, { anio: a + 1, desde: resto[0], hasta: v.hasta, medio: false, franja: null, dias: resto.length }));
-  return trozos;
+  return partirDias_(D, base, quedan, a, a + 1);
 }
 const textoAdelanto_ = (n, a) => n ? ' (' + (n === 0.5 ? 'medio día cuenta' : n === 1 ? '1 día cuenta' : String(n).replace('.', ',') + ' días cuentan') + ' para ' + a + ' porque ya no le quedan de ' + (a - 1) + ')' : '';
 
@@ -361,8 +373,14 @@ const EMP_ = {
     if (solapa_(D, ses.id, desde, hasta, franja)) throw new Error('Ya tienes vacaciones o una solicitud en esas fechas.');
     const s = saldo_(D, ses.id, Number(desde.slice(0, 4)));
     if (dias > s.pedir) throw new Error('No te quedan días suficientes para pedir (' + Math.max(0, s.pedir) + ').');
-    crearVac_({ id: nuevoId_('V'), emp: ses.id, desde, hasta, medio: !!p.medio, franja, dias, origen: 'empleado', estado: 'pendiente' });
-    avisar_('admin', 'Nueva solicitud de vacaciones', nombreCorto_(ses.id) + ': ' + periodo_(desde, hasta, franja) + ' (' + diasTexto_(dias) + ')');
+    // si le quedan días del año anterior, se gastan primero esos (aunque las fechas sean de este año)
+    const anio = Number(desde.slice(0, 4)), previos = quedanAnterior_(D, ses.id, anio);
+    const trozos = partirDias_(D, { emp: ses.id, desde, hasta, medio: !!p.medio, franja, dias, origen: 'empleado', estado: 'pendiente' }, previos, anio - 1, anio);
+    trozos.forEach(t => crearVac_(Object.assign(t, { id: nuevoId_('V') })));
+    const delAnterior = trozos.filter(t => t.anio < anio).reduce((x, t) => x + t.dias, 0);
+    avisar_('admin', 'Nueva solicitud de vacaciones', nombreCorto_(ses.id) + ': ' + periodo_(desde, hasta, franja) + ' (' + diasTexto_(dias) +
+      (delAnterior ? ', ' + (delAnterior === dias ? 'todos' : String(delAnterior).replace('.', ',')) + ' de los que le quedaban de ' + (anio - 1) : '') + ')');
+    return { delAnterior, anioAnterior: anio - 1 };
   },
   anular(ses, p) {
     const r = buscar_(HOJA.vac, p.id);
@@ -452,8 +470,16 @@ const ADMIN_ = {
   aprobar(ses, p) {
     const r = buscar_(HOJA.vac, p.id), D = leerTodo_();
     const v = D.vac.find(x => x.id === String(p.id));
-    const trozos = v ? repartirAnios_(D, Object.assign({}, v, { estado: 'aprobada' })) : [];
+    let trozos = [];
+    if (v) {
+      // solicitudes antiguas pedidas con fechas del año nuevo: si aún le quedan días del año anterior, se gastan primero esos
+      const base = Object.assign({}, v, { estado: 'aprobada' }), anioF = Number(v.desde.slice(0, 4));
+      const previos = v.origen === 'empleado' && v.anio === anioF ? quedanAnterior_(D, v.emp, anioF) : 0;
+      const pre = previos > 0 ? partirDias_(D, base, previos, anioF - 1, anioF) : [base];
+      pre.forEach(t => { trozos = trozos.concat(repartirAnios_(D, t)); });
+    }
     const pasan = trozos.filter(t => t.anio > v.anio).reduce((s, t) => s + t.dias, 0);
+    const delAnterior = trozos.filter(t => t.anio < v.anio).reduce((s, t) => s + t.dias, 0);
     if (trozos.length <= 1) {
       // sin repartir (o todo pasa al año siguiente): se cambia la misma fila
       if (trozos.length && trozos[0].anio !== v.anio) r.hoja.getRange(r.f.fila, 2).setValue(trozos[0].anio);
@@ -465,8 +491,9 @@ const ADMIN_ = {
       const h = hoja_(HOJA.vac);
       h.getRange(h.getLastRow() + 1, 1, filas.length - 1, filas[0].length).setValues(filas.slice(1));
     }
-    avisar_(r.f[2], 'Vacaciones aprobadas', 'Te han aprobado: ' + periodo_(fecha_(r.f[4]), fecha_(r.f[5]), r.f[6] ? String(r.f[6]).toLowerCase() : null) + textoAdelanto_(pasan, (v ? v.anio : 0) + 1).replace('le quedan', 'te quedaban'));
-    return { pasan, anio: v ? v.anio + 1 : null };
+    avisar_(r.f[2], 'Vacaciones aprobadas', 'Te han aprobado: ' + periodo_(fecha_(r.f[4]), fecha_(r.f[5]), r.f[6] ? String(r.f[6]).toLowerCase() : null) + textoAdelanto_(pasan, (v ? v.anio : 0) + 1).replace('le quedan', 'te quedaban') +
+      (delAnterior ? ' (' + String(delAnterior).replace('.', ',') + (delAnterior === 1 || delAnterior === 0.5 ? ' día se descuenta' : ' días se descuentan') + ' de los que te quedaban de ' + (v.anio - 1) + ')' : ''));
+    return { pasan, anio: v ? v.anio + 1 : null, delAnterior, anioAnterior: v ? v.anio - 1 : null };
   },
   rechazar(ses, p) {
     const r = buscar_(HOJA.vac, p.id), motivo = texto_(p.motivo);
