@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-17 a</p>
+<p class="version">Versión 2026-12-17 b</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -525,7 +525,7 @@ function vAdmin(){
   const tabs = [["solicitudes","Solicitudes y avisos",pend],["calendario","Calendario"],["ausencias","Ausencias y bajas"],["dar","Dar días"],["festivos","Festivos"]];
   if(!tabs.some(t=>t[0]===vista.tab)) vista.tab="solicitudes";
   let cuerpo = vista.tab==="solicitudes"?tSolicitudes(): vista.tab==="ausencias"?tAusencias(): vista.tab==="calendario"?tCalendario(): vista.tab==="dar"?tDarDias():tFestivos();
-  return `${volverInicio()}<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Vacaciones</h1><p class="muted">Vacaciones de ${ANIO} · ${activos().length} empleados</p></div>${selAnio()}</div>
+  return `${volverInicio()}<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Vacaciones y ausencias</h1><p class="muted">${ANIO} · ${activos().length} empleados</p></div>${selAnio()}</div>
   <div class="pestanas" role="tablist">${tabs.map(([k,t,c])=>`<button role="tab" data-a="tab" data-v="${k}" aria-selected="${vista.tab===k}">${t}${c?`<span class="globo">${c}</span>`:""}</button>`).join("")}</div>
   <div style="margin-top:24px">${cuerpo}</div>`;
 }
@@ -1144,7 +1144,7 @@ function vInicio(){
   <p class="muted">${admin ? "Elige un apartado." : "¿Qué quieres hacer?"}</p>
   ${bloqueAvisos(admin ? "Te avisaremos cuando alguien pida vacaciones o avise de una cita." : "Te avisaremos cuando te aprueben o rechacen unas vacaciones.", admin)}
   <div class="modulos">
-    <button class="modulo" data-a="modulo" data-v="vacaciones">${ICONO.vacaciones}<span class="mod-t">Vacaciones${pend?` <span class="globo">${pend}</span>`:""}</span><span class="mod-s">${admin ? "Solicitudes, calendario, ausencias y bajas" : `Te quedan ${n(sv.quedan)} ${sv.quedan===1?"día":"días"}`}</span></button>
+    <button class="modulo" data-a="modulo" data-v="vacaciones">${ICONO.vacaciones}<span class="mod-t">${admin?"Vacaciones y ausencias":"Vacaciones"}${pend?` <span class="globo">${pend}</span>`:""}</span><span class="mod-s">${admin ? "Solicitudes, calendario, ausencias y bajas" : `Te quedan ${n(sv.quedan)} ${sv.quedan===1?"día":"días"}`}</span></button>
     ${admin ? `<button class="modulo" data-a="modulo" data-v="empleados">${ICONO.empleados}<span class="mod-t">Empleados</span><span class="mod-s">${(()=>{ const sin=activos().filter(e=>!e.pinCambiado).length; return `${activos().length} en plantilla${sin?` · ${sin} sin entrar aún`:""}`; })()}</span></button>` : ""}
     ${puedeHorario ? `<button class="modulo" data-a="modulo" data-v="horario">${ICONO.horario}<span class="mod-t">Registro horario</span><span class="mod-s">${subHorario}</span></button>` : ""}
     ${admin || moduloVisible("nominas") ? `<button class="modulo" data-a="modulo" data-v="nominas">${ICONO.nominas}<span class="mod-t">Nóminas${admin && S.nomPend?` <span class="globo">${S.nomPend}</span>`:""}</span><span class="mod-s">${admin ? (!S.modulos.nominas ? "Falta activarlo en la hoja · solo lo ves tú" : S.nomPend ? `${S.nomPend} ${S.nomPend===1?"petición":"peticiones"} de nóminas antiguas` : "Nóminas de la plantilla") : "Tus nóminas de los últimos 12 meses"}</span></button>` : ""}
