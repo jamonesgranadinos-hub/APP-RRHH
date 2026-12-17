@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-01 b</p>
+<p class="version">Versión 2026-12-17 a</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -522,11 +522,18 @@ function listaFestivos(editable){
 /* ============ Administrador ============ */
 function vAdmin(){
   const pend = S.vac.filter(v=>v.estado==="pendiente").length + S.aus.filter(a=>a.tipo==="horas"&&a.origen==="empleado"&&!a.visto).length;
-  const tabs = [["solicitudes","Solicitudes y avisos",pend],["calendario","Calendario"],["empleados","Empleados"],["ausencias","Ausencias y bajas"],["dar","Dar días"],["festivos","Festivos"]];
-  let cuerpo = vista.tab==="solicitudes"?tSolicitudes(): vista.tab==="empleados"?(vista.emp?tFicha(vista.emp):tEmpleados()): vista.tab==="ausencias"?tAusencias(): vista.tab==="calendario"?tCalendario(): vista.tab==="dar"?tDarDias():tFestivos();
+  const tabs = [["solicitudes","Solicitudes y avisos",pend],["calendario","Calendario"],["ausencias","Ausencias y bajas"],["dar","Dar días"],["festivos","Festivos"]];
+  if(!tabs.some(t=>t[0]===vista.tab)) vista.tab="solicitudes";
+  let cuerpo = vista.tab==="solicitudes"?tSolicitudes(): vista.tab==="ausencias"?tAusencias(): vista.tab==="calendario"?tCalendario(): vista.tab==="dar"?tDarDias():tFestivos();
   return `${volverInicio()}<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Vacaciones</h1><p class="muted">Vacaciones de ${ANIO} · ${activos().length} empleados</p></div>${selAnio()}</div>
   <div class="pestanas" role="tablist">${tabs.map(([k,t,c])=>`<button role="tab" data-a="tab" data-v="${k}" aria-selected="${vista.tab===k}">${t}${c?`<span class="globo">${c}</span>`:""}</button>`).join("")}</div>
   <div style="margin-top:24px">${cuerpo}</div>`;
+}
+
+/* Empleados: apartado propio en el menú principal (antes era una pestaña de Vacaciones) */
+function vEmpleadosAdmin(){
+  return `${volverInicio()}<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Empleados</h1><p class="muted">${activos().length} en plantilla · datos de ${ANIO}</p></div>${selAnio()}</div>
+  <div style="margin-top:24px">${vista.emp?tFicha(vista.emp):tEmpleados()}</div>`;
 }
 
 function quienFalta(v){
@@ -885,11 +892,13 @@ function render(){
   if(S){ ANIO = vista.anio || Math.min(Math.max(+S.hoy.slice(0,4), ANIOS[0]), ANIOS[ANIOS.length-1]); }
   const admin = s && s.rol==="admin";
   if(s && vista.modulo==="horario" && !admin && !emp(s.id)?.horario) vista.modulo=null;
+  if(s && vista.modulo==="empleados" && !admin) vista.modulo=null;
   if(s && S && ["nominas","guardias"].includes(vista.modulo) && !admin && !moduloVisible(vista.modulo)) vista.modulo=null;
   if(s && S && !s.cambiarPin && vista.modulo==="nominas" && S.modulos.nominas && (!NOM || NOM.quien!==s.token)) queueMicrotask(()=>cargarNominas());
   app.innerHTML = !s ? vAcceso() : s.cambiarPin ? vCambiarPin() : !vista.modulo ? vInicio()
     : vista.modulo==="horario" ? (admin ? vHorarioAdmin() : vHorarioEmp(s.id))
     : vista.modulo==="nominas" ? (admin ? vNominasAdmin() : vNominasEmp())
+    : vista.modulo==="empleados" ? vEmpleadosAdmin()
     : vista.modulo==="guardias" ? vEnPreparacion("Guardias", ICONO.guardias, "Aquí cada empleado verá los sábados que le toca guardia, recibirá un aviso unos días antes y podrá cambiarla con un compañero.", "Cuando tengas el cuadrante de guardias y hayas hablado con el encargado cómo se reparten los refuerzos, pásamelo y lo monto.")
     : (admin ? vAdmin() : vEmpleado(s.id));
   if(vista.modulo==="horario" && !admin) relojEnMarcha();
@@ -1101,13 +1110,14 @@ function irA(modulo){
   if(location.hash !== h) history.pushState(null, "", h || location.pathname);
   render(); window.scrollTo(0,0);
 }
-window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","horario","nominas","guardias"].includes(m) ? m : null; if(vista.sesion && S) render(); });
+window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","empleados","horario","nominas","guardias"].includes(m) ? m : null; if(vista.sesion && S) render(); });
 const volverInicio = () => `<button class="enlace volver" data-a="inicio">‹ Inicio</button>`;
 // Apartados en preparación: de momento solo los ve el administrador. Para enseñarlos a todos, poner true.
 const VISIBLE_EMPLEADOS = { nominas: true, guardias: false };
 // Nóminas: además, la hoja tiene que tenerlas activadas (función "autorizar" ejecutada); si no, nadie ve el botón salvo el administrador.
 const moduloVisible = m => !!VISIBLE_EMPLEADOS[m] && (m!=="nominas" || !!(S && S.modulos && S.modulos.nominas));
 const ICONO = {
+  empleados: `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="18" cy="17" r="7" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M5 40c1-8 6-12 13-12s12 4 13 12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><circle cx="34" cy="19" r="5.5" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5"/><path d="M33 29c6 0 9.5 3.5 10.5 10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/></svg>`,
   nominas: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 5h17l9 9v29H12z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M29 5v9h9" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M30 25a7 7 0 1 0 0 10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/><path d="M18 28h10M18 32h10" stroke="var(--marca-rojo)" stroke-width="3" stroke-linecap="round"/></svg>`,
   guardias: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4l16 6v12c0 10-7 18-16 22C15 40 8 32 8 22V10z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M17 24l5 5 9-10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   vacaciones: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="32" rx="6" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M6 19h36" stroke="currentColor" stroke-width="3.5"/><path d="M16 5v9M32 5v9" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><rect x="13" y="25" width="9" height="9" rx="2" fill="var(--marca-rojo)"/><rect x="26" y="25" width="9" height="9" rx="2" fill="currentColor" opacity=".35"/></svg>`,
@@ -1135,6 +1145,7 @@ function vInicio(){
   ${bloqueAvisos(admin ? "Te avisaremos cuando alguien pida vacaciones o avise de una cita." : "Te avisaremos cuando te aprueben o rechacen unas vacaciones.", admin)}
   <div class="modulos">
     <button class="modulo" data-a="modulo" data-v="vacaciones">${ICONO.vacaciones}<span class="mod-t">Vacaciones${pend?` <span class="globo">${pend}</span>`:""}</span><span class="mod-s">${admin ? "Solicitudes, calendario, ausencias y bajas" : `Te quedan ${n(sv.quedan)} ${sv.quedan===1?"día":"días"}`}</span></button>
+    ${admin ? `<button class="modulo" data-a="modulo" data-v="empleados">${ICONO.empleados}<span class="mod-t">Empleados</span><span class="mod-s">${(()=>{ const sin=activos().filter(e=>!e.pinCambiado).length; return `${activos().length} en plantilla${sin?` · ${sin} sin entrar aún`:""}`; })()}</span></button>` : ""}
     ${puedeHorario ? `<button class="modulo" data-a="modulo" data-v="horario">${ICONO.horario}<span class="mod-t">Registro horario</span><span class="mod-s">${subHorario}</span></button>` : ""}
     ${admin || moduloVisible("nominas") ? `<button class="modulo" data-a="modulo" data-v="nominas">${ICONO.nominas}<span class="mod-t">Nóminas${admin && S.nomPend?` <span class="globo">${S.nomPend}</span>`:""}</span><span class="mod-s">${admin ? (!S.modulos.nominas ? "Falta activarlo en la hoja · solo lo ves tú" : S.nomPend ? `${S.nomPend} ${S.nomPend===1?"petición":"peticiones"} de nóminas antiguas` : "Nóminas de la plantilla") : "Tus nóminas de los últimos 12 meses"}</span></button>` : ""}
     ${admin || moduloVisible("guardias") ? `<button class="modulo" data-a="modulo" data-v="guardias">${ICONO.guardias}<span class="mod-t">Guardias</span><span class="mod-s">${admin && !moduloVisible("guardias") ? "En preparación · solo lo ves tú" : "Tus guardias de los sábados"}</span></button>` : ""}
@@ -1418,7 +1429,7 @@ async function activarAvisos(silencioso){
 /* ============ Arranque ============ */
 (async function(){
   try{ const t=localStorage.getItem(CLAVE_SESION); if(t) vista.sesion=JSON.parse(t); }catch(e){}
-  { const m=location.hash.slice(1); if(["vacaciones","horario","nominas","guardias"].includes(m)) vista.modulo=m; }
+  { const m=location.hash.slice(1); if(["vacaciones","empleados","horario","nominas","guardias"].includes(m)) vista.modulo=m; }
   render();
   if(vista.sesion && !vista.sesion.cambiarPin){
     const copia = copiaGuardada();
