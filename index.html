@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-17 b</p>
+<p class="version">Versión 2026-12-21 a</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -281,7 +281,7 @@ const FIREBASE = {
 const VAPID = "BBwtIR0ISXcZAYFI7MNfR0kqBRTA7uYcNgEytyPbxl8r44ue4dskJeDV9I2zEYlX9yu_y9aKytyATzHItTOjuLk";
 const CLAVE_AVISOS = "rrhh-avisos";
 // Estos valores llegan del servidor; aquí solo los iniciales
-let ANIO_INICIO = 2026, DIAS_ANUALES = 22, DIAS_FIJOS = 10, PIN_PROV = "1234";
+let ANIO_INICIO = 2026, DIAS_ANUALES = 22, DIAS_FIJOS = 10, PIN_PROV = "1234", MAX_ADELANTO = 5;
 let ANIOS = [2026, 2027];
 let ANIO = 2026;           // año que se está viendo
 
@@ -436,16 +436,23 @@ function vAcceso(){
 /* ============ Pantalla del empleado ============ */
 function vEmpleado(id){
   const e = emp(id), s = saldo(id);
-  const vs = S.vac.filter(v=>v.emp===id && (anioVac(v)===ANIO || (anioVac(v)<ANIO && delAnio(v.desde)))).sort((a,b)=>a.desde.localeCompare(b.desde));
+  const vs = S.vac.filter(v=>v.emp===id && (anioVac(v)===ANIO || delAnio(v.desde))).sort((a,b)=>a.desde.localeCompare(b.desde));
   const proximas = vs.filter(v=>v.hasta>=S.hoy || v.estado!=="aprobada");
   const disfrutadas = vs.filter(v=>v.estado==="aprobada" && v.desde<S.hoy);
   const sim = vista.sim;
   const c = explicar(sim.desde, sim.hasta, vista.medio);
-  const exceso = c.dias && c.dias > s.pedir;
+  // sin días de este año puede adelantar del siguiente, con tope (lo vuelve a comprobar la hoja)
+  const propios = Math.max(0, s.pedir);
+  const adelYa = S.vac.filter(v=>v.emp===id && anioVac(v)===ANIO+1 && +v.desde.slice(0,4)===ANIO && v.origen!=="regalo" && (v.estado==="pendiente"||v.estado==="aprobada")).reduce((t,v)=>t+valor(v),0);
+  const adelMax = Math.max(0, Math.min(MAX_ADELANTO - adelYa, saldo(id, ANIO+1).pedir));
+  const adelanta = c.dias && c.dias > propios ? c.dias - propios : 0;
+  const exceso = c.dias && c.dias > propios + adelMax;
+  const textoExceso = (propios ? `Solo te quedan ${dd(propios)} de ${ANIO}. ` : `No te quedan días de ${ANIO}. `) + (adelMax>0 ? `Puedes adelantar como mucho ${dd(adelMax)} de ${ANIO+1}.` : `Ya no puedes adelantar más días de ${ANIO+1} (el tope es ${MAX_ADELANTO}).`);
+  const notaAdel = adelanta ? ` ${adelanta===0.5?"Medio día se descontará":adelanta===1?"1 día se descontará":`${n(adelanta)} días se descontarán`} de ${ANIO+1} (días adelantados; puedes adelantar hasta ${MAX_ADELANTO}${adelYa?` y ya llevas ${n(adelYa)}`:""}).` : "";
   // si le quedan días del año anterior, la solicitud se gasta primero de esos
   const previos = ANIO>ANIO_INICIO && !(ANIO-1===ANIO_INICIO && S.inicial[id]==null) ? Math.max(0, saldo(id, ANIO-1).pedir) : 0;
   const notaPrevios = c.dias && previos>0 ? (c.dias<=previos ? ` Se descuentan de los que te quedan de ${ANIO-1}.` : ` ${n(previos)} se descuentan de los que te quedan de ${ANIO-1} y ${n(c.dias-previos)} de ${ANIO}.`) : "";
-  const fijosVs = vs.filter(v=>v.origen==="admin");
+  const fijosVs = vs.filter(v=>v.origen==="admin" && anioVac(v)===ANIO);
   return `
   ${volverInicio()}
   <div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><div><h1>Vacaciones</h1><p class="muted">Tus vacaciones de ${ANIO}</p></div>${selAnio()}</div>
@@ -478,7 +485,7 @@ function vEmpleado(id){
           ${vista.medio?"":`<label class="campo"><span>Hasta</span><input type="date" name="hasta" min="${sim.desde||ANIO+"-01-01"}" max="${ANIO}-12-31" value="${sim.hasta||""}" data-sim></label>`}
         </div>
         ${ANIOS.length>1?`<p class="muted small" style="margin-top:8px">Puedes pedir días de ${ANIOS.slice(ANIOS.indexOf(Math.max(ANIOS[0], +S.hoy.slice(0,4)))).join(" y de ")}: al elegir la fecha, la app pasa sola al año que toca.</p>`:""}
-        <div class="calc" id="calc">${c.error?`<div class="aviso mal">${c.error}</div>`:exceso?`<div class="aviso mal">${c.texto} Solo te quedan ${dd(Math.max(0,s.pedir))} para pedir.</div>`:c.texto?`<div class="aviso ok">${c.texto}${notaPrevios}</div>`:`<span class="muted small">Elige las fechas y verás cuántos días laborables gastas. Fines de semana y festivos no cuentan.</span>`}</div>
+        <div class="calc" id="calc">${c.error?`<div class="aviso mal">${c.error}</div>`:exceso?`<div class="aviso mal">${c.texto} ${textoExceso}</div>`:c.texto?`<div class="aviso ${adelanta?"info":"ok"}">${c.texto}${notaPrevios}${notaAdel}</div>`:`<span class="muted small">Elige las fechas y verás cuántos días laborables gastas. Fines de semana y festivos no cuentan.</span>`}</div>
         <button class="btn" style="margin-top:14px" ${(!c.dias||c.error||exceso)?"disabled":""}>Enviar solicitud</button>
       </form>
     </div>
@@ -842,7 +849,7 @@ function aplicarEstado(j, desdeCopia){
   if(!desdeCopia){ ultimaCarga = Date.now(); try{ localStorage.setItem(CLAVE_DATOS, JSON.stringify({quien: vista.sesion && vista.sesion.token, j})); }catch(e){} }
   j = JSON.parse(JSON.stringify(j));
   const c = j.cfg || {};
-  ANIO_INICIO = c.ANIO_INICIO ?? ANIO_INICIO; DIAS_ANUALES = c.DIAS_ANUALES ?? DIAS_ANUALES; DIAS_FIJOS = c.DIAS_FIJOS ?? DIAS_FIJOS; PIN_PROV = c.PIN_PROV ?? PIN_PROV;
+  ANIO_INICIO = c.ANIO_INICIO ?? ANIO_INICIO; DIAS_ANUALES = c.DIAS_ANUALES ?? DIAS_ANUALES; DIAS_FIJOS = c.DIAS_FIJOS ?? DIAS_FIJOS; PIN_PROV = c.PIN_PROV ?? PIN_PROV; MAX_ADELANTO = c.MAX_ADELANTO ?? MAX_ADELANTO;
   const titulo = t => String(t||"").toLowerCase().replace(/(^|[\s-])(\p{L})/gu,(m,a,l)=>a+l.toUpperCase());
   (j.empleados||[]).forEach(e=>{ e.nombre = titulo(e.nombre); });
   S = {hoy:j.hoy, festivos:j.festivos||[], empleados:j.empleados||[], inicial:j.inicial||{}, vac:j.vac||[], aus:j.aus||[], extras:j.extras||[], registro:j.registro||[], modulos:j.modulos||{}, nomPend:j.nomPend||0};
@@ -1038,7 +1045,7 @@ document.addEventListener("submit", async ev=>{
     const desde=d.desde, hasta=vista.medio?d.desde:(d.hasta||d.desde);
     const c=explicar(desde,hasta,vista.medio); if(c.error||!c.dias) return;
     if(solapa(s.id,desde,hasta,null,vista.medio?vista.franja:null)){ toast("Ya tienes vacaciones o una solicitud en esas fechas"); return; }
-    if(await hacer("pedir",{desde, hasta, medio:vista.medio, franja:vista.franja},j=>"Solicitud enviada al administrador"+(j&&j.delAnterior?`. Se gasta primero de tus días de ${j.anioAnterior}`:""))) { vista.sim={}; render(); }
+    if(await hacer("pedir",{desde, hasta, medio:vista.medio, franja:vista.franja},j=>"Solicitud enviada al administrador"+(j&&j.delAnterior?`. Se gasta primero de tus días de ${j.anioAnterior}`:"")+(j&&j.adelantados?`. ${n(j.adelantados)} ${j.adelantados<=1?"día se descuenta":"días se descuentan"} de ${j.anioSiguiente}`:""))) { vista.sim={}; render(); }
     return;
   }
   if(tipo==="rechazar"){ vista.rechazando=null; hacer("rechazar",{id:f.dataset.id, motivo:d.m},"Solicitud rechazada"); return; }

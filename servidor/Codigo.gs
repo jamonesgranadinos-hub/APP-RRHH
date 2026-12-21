@@ -12,6 +12,7 @@ const CFG = {
   HORAS_SESION: 6,       // tiempo que dura una sesión abierta
   DIAS_RECORDAR: 90,     // con "Recordarme en este móvil": días sin volver a pedir el PIN (se renueva al usarla)
   INTENTOS: 5,           // intentos fallidos de PIN antes de bloquear 15 minutos
+  MAX_ADELANTO: 5,       // un empleado sin días puede adelantar como mucho estos días del año siguiente
   DIAS_RECORDATORIO: 15, // aviso al administrador cuando falten estos días para una solicitud pendiente
   HORA_RECORDATORIO: 8   // hora de la revisión diaria
 };
@@ -20,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-01 a';
+const VERSION_SERVIDOR = '2026-12-21 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -316,6 +317,14 @@ function partirDias_(D, base, cuantos, anioA, anioB) {
   if (resto.length) trozos.push(Object.assign({}, base, { anio: anioB, desde: resto[0], hasta: base.hasta, medio: false, franja: null, dias: resto.length }));
   return trozos;
 }
+const num_ = x => String(x).replace('.', ',');
+/** Cuántos días del año siguiente puede adelantar aún: tope CFG.MAX_ADELANTO (contando los ya adelantados) y sin pasar de los que tiene libres ese año. */
+function margenAdelanto_(D, id, anio) {
+  const ya = D.vac.filter(v => v.emp === id && v.anio === anio + 1 && Number(v.desde.slice(0, 4)) === anio && v.origen !== 'regalo' &&
+    (v.estado === 'pendiente' || v.estado === 'aprobada')).reduce((x, v) => x + v.dias, 0);
+  const libres = Math.max(0, saldo_(D, id, anio + 1).pedir);
+  return { ya, max: Math.max(0, Math.min(CFG.MAX_ADELANTO - ya, libres)) };
+}
 /** Días del año anterior que el empleado aún puede gastar (lo que le queda libre, sin lo ya pedido). */
 function quedanAnterior_(D, id, anio) {
   const a = anio - 1;
@@ -371,16 +380,28 @@ const EMP_ = {
     const dias = calcularDias_(desde, hasta, !!p.medio, D.festivos);
     if (desde < hoy_()) throw new Error('No puedes pedir días que ya han pasado.');
     if (solapa_(D, ses.id, desde, hasta, franja)) throw new Error('Ya tienes vacaciones o una solicitud en esas fechas.');
-    const s = saldo_(D, ses.id, Number(desde.slice(0, 4)));
-    if (dias > s.pedir) throw new Error('No te quedan días suficientes para pedir (' + Math.max(0, s.pedir) + ').');
-    // si le quedan días del año anterior, se gastan primero esos (aunque las fechas sean de este año)
-    const anio = Number(desde.slice(0, 4)), previos = quedanAnterior_(D, ses.id, anio);
-    const trozos = partirDias_(D, { emp: ses.id, desde, hasta, medio: !!p.medio, franja, dias, origen: 'empleado', estado: 'pendiente' }, previos, anio - 1, anio);
+    const anio = Number(desde.slice(0, 4)), s = saldo_(D, ses.id, anio), propios = Math.max(0, s.pedir);
+    // sin días suficientes de este año: puede adelantar días del año siguiente, con un tope (CFG.MAX_ADELANTO)
+    if (dias > propios) {
+      const m = margenAdelanto_(D, ses.id, anio);
+      if (dias > propios + m.max) throw new Error((propios ? 'Solo te quedan ' + num_(propios) + ' días de ' + anio + '. ' : 'No te quedan días de ' + anio + '. ') +
+        (m.max > 0 ? 'Puedes adelantar como mucho ' + num_(m.max) + ' de ' + (anio + 1) + '.' : 'Ya no puedes adelantar más días de ' + (anio + 1) + ' (el tope es ' + CFG.MAX_ADELANTO + ').'));
+    }
+    // reparto: primero lo que queda del año anterior, luego los de este año y, si no llegan, días adelantados del siguiente
+    const base = { emp: ses.id, desde, hasta, medio: !!p.medio, franja, dias, origen: 'empleado', estado: 'pendiente' };
+    let previos = quedanAnterior_(D, ses.id, anio);
+    const trozos = [];
+    partirDias_(D, base, propios, anio, anio + 1).forEach(t => {
+      if (t.anio !== anio || previos <= 0) { trozos.push(t); return; }
+      partirDias_(D, t, previos, anio - 1, anio).forEach(x => { if (x.anio < anio) previos -= x.dias; trozos.push(x); });
+    });
     trozos.forEach(t => crearVac_(Object.assign(t, { id: nuevoId_('V') })));
     const delAnterior = trozos.filter(t => t.anio < anio).reduce((x, t) => x + t.dias, 0);
+    const adelantados = trozos.filter(t => t.anio > anio).reduce((x, t) => x + t.dias, 0);
     avisar_('admin', 'Nueva solicitud de vacaciones', nombreCorto_(ses.id) + ': ' + periodo_(desde, hasta, franja) + ' (' + diasTexto_(dias) +
-      (delAnterior ? ', ' + (delAnterior === dias ? 'todos' : String(delAnterior).replace('.', ',')) + ' de los que le quedaban de ' + (anio - 1) : '') + ')');
-    return { delAnterior, anioAnterior: anio - 1 };
+      (delAnterior ? ', ' + (delAnterior === dias ? 'todos' : num_(delAnterior)) + ' de los que le quedaban de ' + (anio - 1) : '') +
+      (adelantados ? ', ' + (adelantados === dias ? 'todos' : num_(adelantados)) + ' adelantados de ' + (anio + 1) : '') + ')');
+    return { delAnterior, anioAnterior: anio - 1, adelantados, anioSiguiente: anio + 1 };
   },
   anular(ses, p) {
     const r = buscar_(HOJA.vac, p.id);
