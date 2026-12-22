@@ -21,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-22 a';
+const VERSION_SERVIDOR = '2026-12-22 b';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -37,7 +37,7 @@ const NOMINAS = {
 };
 const ESTADO_SNOM = { pendiente: 'Pendiente', acceso: 'Acceso dado', atendida: 'Atendida' };
 const ESTADO_SNOM_I = inv(ESTADO_SNOM);
-const ORIGEN_REG = { movil: 'Fichado en el móvil', admin: 'Apuntado por el administrador', corregido: 'Corregido por el administrador' };
+const ORIGEN_REG = { movil: 'Fichado en el móvil', panel: 'Fichado en el panel de producción', admin: 'Apuntado por el administrador', corregido: 'Corregido por el administrador' };
 const ORIGEN_REG_I = Object.fromEntries(Object.entries(ORIGEN_REG).map(([k, v]) => [v, k]));
 
 const ORIGEN = { empleado: 'Pedida por el empleado', admin: 'Días fijos', previa: 'Aprobada antes de la app', dada: 'Dada por el administrador', regalo: 'Día regalado' };
@@ -447,12 +447,18 @@ const EMP_ = {
       // pulsado sin querer: si no han pasado 2 minutos, el viaje se borra
       if (esFecha_(abierto[4]) && ahora.getTime() - abierto[4].getTime() < 120000) { h.deleteRow(abierto.fila); return { hora, borrado: true }; }
       h.getRange(abierto.fila, 6).setValue(ahora);
-      return { hora };
+      // Quien usa el registro horario puede terminar la jornada al volver
+      let fichada = '';
+      if (p.fin && String(yo[9] || '').trim() === 'Sí') { try { fichada = ACC_FICHAR_(ses, 'salida'); } catch (e) { fichada = 'NO'; } }
+      return { hora, fichada };
     }
     if (p.tipo !== 'salida') throw new Error('Acción no válida.');
     if (abierto) throw new Error('Ya tienes un viaje abierto. Pulsa «He vuelto».');
     h.appendRow([nuevoId_('J'), Number(hoy_().slice(0, 4)), ses.id, yo[1], ahora, '', ahora]);
-    return { hora };
+    // El viaje es jornada: si usa el registro horario y aún no ha fichado hoy la entrada, se ficha ahora
+    let fichada = '';
+    if (String(yo[9] || '').trim() === 'Sí' && !leerRegistro_(hoy_()).some(r => r.emp === ses.id && r.fecha === hoy_() && !r.salida)) fichada = ACC_FICHAR_(ses, 'entrada');
+    return { hora, fichada };
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
   nominas(ses) {
@@ -850,6 +856,7 @@ function conductores_() {
   const v = hoja_(HOJA.emp).getDataRange().getValues(), c = v[0].map(x => String(x).trim()).indexOf('Conductor');
   return c < 0 ? [] : v.slice(1).filter(f => /^s[ií]$/i.test(String(f[c]).trim())).map(f => f[0]);
 }
+function ACC_FICHAR_(ses, tipo) { return EMP_.fichar(ses, { tipo }).hora; }
 function hojaViajes_() {
   const ss = SpreadsheetApp.getActive();
   let h = ss.getSheetByName(HOJA.via);

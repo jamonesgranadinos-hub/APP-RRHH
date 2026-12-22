@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-22 a</p>
+<p class="version">Versión 2026-12-22 b</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -947,7 +947,7 @@ document.addEventListener("click", ev=>{
     case "marcarTodos": document.querySelectorAll("[data-f=darDias] input[name=emp]").forEach(c=>c.checked=b.dataset.v==="1"); break;
     case "inicio": irA(null); break;
     case "fichar": { b.disabled=true; const tipo=b.dataset.v; api("fichar",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(`${tipo==="entrada"?"Entrada":"Salida"} fichada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido fichar"); render(); }); break; }
-    case "viaje": { b.disabled=true; const tipo=b.dataset.v; api("viaje",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}`:`Vuelta apuntada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
+    case "viaje": { b.disabled=true; const tipo=b.dataset.v, fin=!!b.dataset.fin; document.querySelectorAll("[data-a=viaje]").forEach(x=>x.disabled=true); api("viaje",{tipo, fin, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}${j.fichada?". Entrada fichada":""}`:j.fichada==="NO"?`Vuelta apuntada a las ${j.hora}. No se ha podido fichar la salida: mírala en Registro horario`:`Vuelta apuntada a las ${j.hora}${j.fichada?". Salida fichada: jornada terminada":""}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
     case "regDia": vista.regFecha=b.dataset.v; vista.regEdit=null; render(); break;
     case "regMes": vista.regMes=b.dataset.v; render(); break;
     case "regNuevo": vista.regEdit={emp:b.dataset.emp||"", fecha:b.dataset.f||vista.regFecha||S.hoy}; render(); document.querySelector("[data-f=registro]")?.scrollIntoView({block:"center"}); break;
@@ -1182,12 +1182,13 @@ function selMes(meses, actual){
 const viajeAbierto = () => S.viajes.find(v=>!v.vuelta);
 const cuando = t => { const [f,h]=t.split(" "); return `${f===S.hoy?"":fc(f)+" a "}las ${h||""}`; };
 function vViajes(){
+  const ficho = !!S.empleados[0]?.horario;
   const ab = viajeAbierto(), hechos = S.viajes.filter(v=>v.vuelta).slice(-10).reverse();
   return `${volverInicio()}<h1>Viajes</h1>
   <section class="fichaje" style="margin-top:18px">
     <p class="muted">${fLarga(S.hoy)}</p>
     <div class="reloj" id="reloj">${horaAhora()}</div>
-    ${ab ? `<button class="fichar salida" data-a="viaje" data-v="vuelta">He vuelto</button><p class="estado-fichaje">De viaje desde <strong>${esc(cuando(ab.salida))}</strong></p>`
+    ${ab ? `<button class="fichar salida" data-a="viaje" data-v="vuelta">${ficho?"He vuelto y sigo trabajando":"He vuelto"}</button>${ficho?`<button class="fichar" style="margin-top:12px" data-a="viaje" data-v="vuelta" data-fin="1">He vuelto y termino la jornada</button>`:""}<p class="estado-fichaje">De viaje desde <strong>${esc(cuando(ab.salida))}</strong></p>`
          : `<button class="fichar" data-a="viaje" data-v="salida">Salgo de viaje</button><p class="estado-fichaje muted">Ahora no estás de viaje</p>`}
     <p class="muted small">En fábrica verán tu nombre en Viajes. Solo se guarda la hora de salida y la de vuelta, no dónde estás.</p>
   </section>
@@ -1214,7 +1215,7 @@ function vHorarioEmp(id){
   ${viejos.length?`<div class="aviso mal" style="margin-top:18px">Tienes ${viejos.length===1?"una entrada sin salida":"entradas sin salida"}: ${viejos.map(r=>`${fc(r.fecha)} desde las ${r.entrada}`).join("; ")}. Díselo al administrador para que la corrija.</div>`:""}
   ${hoyRegs.length?`<section><h2>Hoy</h2><ul class="lista">${hoyRegs.map(r=>`<li><div class="q"><strong>${parTxt(r)}</strong></div><span class="muted">${r.salida?fh(r.horas):"en curso"}</span></li>`).join("")}</ul><p style="margin-top:10px"><strong>Total hoy: ${fh(totalHoy)}</strong></p></section>`:""}
   <section>${selMes(meses, mes)}
-    <ul class="lista">${dias.map(f=>{ const rs=delMes.filter(r=>r.fecha===f); return `<li><div class="q"><strong>${fc(f)}</strong><span class="muted small">${rs.map(parTxt).join(" · ")}${rs.some(r=>r.origen!=="movil")?" · apuntado o corregido por el administrador":""}</span></div><strong>${fh(rs.reduce((t,r)=>t+horasDe(r),0))}</strong></li>`; }).join("") || `<li class="vacio">No hay fichajes este mes.</li>`}</ul>
+    <ul class="lista">${dias.map(f=>{ const rs=delMes.filter(r=>r.fecha===f); return `<li><div class="q"><strong>${fc(f)}</strong><span class="muted small">${rs.map(parTxt).join(" · ")}${rs.some(r=>r.origen!=="movil"&&r.origen!=="panel")?" · apuntado o corregido por el administrador":""}</span></div><strong>${fh(rs.reduce((t,r)=>t+horasDe(r),0))}</strong></li>`; }).join("") || `<li class="vacio">No hay fichajes este mes.</li>`}</ul>
     ${dias.length?`<p style="margin-top:10px"><strong>Total del mes: ${fh(totalMes)}</strong> en ${dias.length} ${dias.length===1?"día":"días"}</p>`:""}
   </section>`;
 }
@@ -1229,7 +1230,7 @@ function vHorarioAdmin(){
   const filas = [...new Set([...conAcceso.map(e=>e.id), ...delDia.map(r=>r.emp)])].map(eid=>{
     const rs = delDia.filter(r=>r.emp===eid), e=emp(eid);
     return `<li><div class="q"><strong>${esc(e?.nombre||eid)}</strong>
-      ${rs.length ? rs.map(r=>`<span class="small">${parTxt(r)} · ${r.salida?fh(r.horas):"en curso"}${r.origen!=="movil"?` · <span class="muted">${r.origen==="admin"?"apuntado":"corregido"}</span>`:""} <button class="enlace" data-a="regCorregir" data-id="${r.id}">Corregir</button></span>${r.nota?`<span class="muted small">${esc(r.nota)}</span>`:""}`).join("") : `<span class="muted small">Sin fichajes</span>`}</div>
+      ${rs.length ? rs.map(r=>`<span class="small">${parTxt(r)} · ${r.salida?fh(r.horas):"en curso"}${r.origen!=="movil"?` · <span class="muted">${r.origen==="panel"?"en el panel":r.origen==="admin"?"apuntado":"corregido"}</span>`:""} <button class="enlace" data-a="regCorregir" data-id="${r.id}">Corregir</button></span>${r.nota?`<span class="muted small">${esc(r.nota)}</span>`:""}`).join("") : `<span class="muted small">Sin fichajes</span>`}</div>
       <div class="acciones">${rs.some(r=>!r.salida)?`<span class="chip ok">Dentro</span>`:""}<button class="btn sec chico" data-a="regNuevo" data-emp="${eid}" data-f="${fecha}">Añadir</button></div></li>`;
   }).join("");
   const form = ed ? `<section><div class="bloque"><h2>${ed.id?"Corregir fichaje":"Apuntar fichaje"}</h2>
