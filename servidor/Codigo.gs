@@ -21,11 +21,11 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-21 a';
+const VERSION_SERVIDOR = '2026-12-22 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
-const HOJA = { emp: 'Empleados', vac: 'Vacaciones', aus: 'Ausencias y bajas', ext: 'Días extra', fest: 'Festivos', reg: 'Registro horario', snom: 'Peticiones de nóminas' };
+const HOJA = { emp: 'Empleados', vac: 'Vacaciones', aus: 'Ausencias y bajas', ext: 'Días extra', fest: 'Festivos', reg: 'Registro horario', snom: 'Peticiones de nóminas', via: 'Viajes' };
 
 // Nóminas: carpeta RRHH › Nóminas del Drive (con subcarpetas por año y por mes).
 // Cada PDF se llama "2026-10 Nómina - Apellidos Nombre.pdf" y se empareja con el empleado que tenga exactamente esos nombres.
@@ -360,7 +360,8 @@ const EMP_ = {
   estado(ses) {
     const D = leerTodo_(), id = ses.id, yo = D.empleados.find(e => e.id === id);
     if (!yo || !yo.activo) throw new Error('Este usuario ya no tiene acceso a la app.');
-    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_() },
+    const conductor = conductores_().indexOf(id) >= 0;
+    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor }, viajes: conductor ? viajesDe_(id) : [],
       empleados: [{ id: yo.id, nombre: yo.nombre, pinCambiado: yo.pinCambiado, activo: true, horario: yo.horario }],
       registro: yo.horario ? leerRegistro_(sumar_(hoy_(), -70)).filter(r => r.emp === id) : [],
       inicial: D.inicial[id] != null ? { [id]: D.inicial[id] } : {},
@@ -432,6 +433,25 @@ const EMP_ = {
     }
     if (abiertoHoy) throw new Error('Ya tienes una entrada abierta desde las ' + hora_(abiertoHoy[5]) + '. Ficha la salida.');
     t.hoja.appendRow([nuevoId_('R'), Number(fecha.slice(0, 4)), ses.id, nombre_(ses.id), fecha, "'" + hora, '', '', ORIGEN_REG.movil, '', fecha, '']);
+    return { hora };
+  },
+  /** El conductor apunta cuándo sale de viaje y cuándo vuelve. Vale la hora del servidor. */
+  viaje(ses, p) {
+    if (conductores_().indexOf(ses.id) < 0) throw new Error('No tienes activado el apartado de viajes.');
+    const yo = tabla_(HOJA.emp).filas.find(f => f[0] === ses.id);
+    if (!yo || String(yo[5]).trim() === 'No') throw new Error('Este usuario ya no tiene acceso a la app.');
+    const ahora = new Date(), hora = Utilities.formatDate(ahora, zona_(), 'HH:mm'), h = hojaViajes_();
+    const abierto = tabla_(HOJA.via).filas.filter(f => f[2] === ses.id && String(f[5]).trim() === '').pop();
+    if (p.tipo === 'vuelta') {
+      if (!abierto) throw new Error('No tienes ningún viaje abierto.');
+      // pulsado sin querer: si no han pasado 2 minutos, el viaje se borra
+      if (esFecha_(abierto[4]) && ahora.getTime() - abierto[4].getTime() < 120000) { h.deleteRow(abierto.fila); return { hora, borrado: true }; }
+      h.getRange(abierto.fila, 6).setValue(ahora);
+      return { hora };
+    }
+    if (p.tipo !== 'salida') throw new Error('Acción no válida.');
+    if (abierto) throw new Error('Ya tienes un viaje abierto. Pulsa «He vuelto».');
+    h.appendRow([nuevoId_('J'), Number(hoy_().slice(0, 4)), ses.id, yo[1], ahora, '', ahora]);
     return { hora };
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
@@ -824,6 +844,28 @@ function hojaRegistro_() {
 }
 /** Horas entre dos horas "HH:mm" (si la salida es menor, se entiende que es al día siguiente). */
 function horas_(entrada, salida) { let m = minutos_(entrada, salida); if (m < 0) m += 1440; return Math.round(m / 60 * 100) / 100; }
+/* ================= Viajes de los conductores =================
+   Solo para quien tiene «Sí» en la columna «Conductor» de Empleados. El Panel de producción lee esta pestaña. */
+function conductores_() {
+  const v = hoja_(HOJA.emp).getDataRange().getValues(), c = v[0].map(x => String(x).trim()).indexOf('Conductor');
+  return c < 0 ? [] : v.slice(1).filter(f => /^s[ií]$/i.test(String(f[c]).trim())).map(f => f[0]);
+}
+function hojaViajes_() {
+  const ss = SpreadsheetApp.getActive();
+  let h = ss.getSheetByName(HOJA.via);
+  if (!h) {
+    h = ss.insertSheet(HOJA.via);
+    h.getRange(1, 1, 1, 7).setValues([['ID', 'Año', 'ID empleado', 'Empleado', 'Salida', 'Vuelta', 'Registrado el']]).setFontWeight('bold');
+    h.getRange('E2:G').setNumberFormat('dd/mm/yyyy hh:mm');
+    h.setFrozenRows(1);
+  }
+  return h;
+}
+function momento_(v) { return esFecha_(v) ? Utilities.formatDate(v, zona_(), "yyyy-MM-dd HH:mm") : String(v || '').trim(); }
+function viajesDe_(id) {
+  if (!SpreadsheetApp.getActive().getSheetByName(HOJA.via)) return [];
+  return tabla_(HOJA.via).filas.filter(f => f[2] === id).map(f => ({ id: String(f[0]), salida: momento_(f[4]), vuelta: momento_(f[5]) })).slice(-15);
+}
 function leerRegistro_(desde) {
   hojaRegistro_();
   return tabla_(HOJA.reg).filas.map(f => ({ id: String(f[0]), emp: f[2], fecha: fecha_(f[4]), entrada: hora_(f[5]), salida: hora_(f[6]),

@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-21 a</p>
+<p class="version">Versión 2026-12-22 a</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -852,7 +852,7 @@ function aplicarEstado(j, desdeCopia){
   ANIO_INICIO = c.ANIO_INICIO ?? ANIO_INICIO; DIAS_ANUALES = c.DIAS_ANUALES ?? DIAS_ANUALES; DIAS_FIJOS = c.DIAS_FIJOS ?? DIAS_FIJOS; PIN_PROV = c.PIN_PROV ?? PIN_PROV; MAX_ADELANTO = c.MAX_ADELANTO ?? MAX_ADELANTO;
   const titulo = t => String(t||"").toLowerCase().replace(/(^|[\s-])(\p{L})/gu,(m,a,l)=>a+l.toUpperCase());
   (j.empleados||[]).forEach(e=>{ e.nombre = titulo(e.nombre); });
-  S = {hoy:j.hoy, festivos:j.festivos||[], empleados:j.empleados||[], inicial:j.inicial||{}, vac:j.vac||[], aus:j.aus||[], extras:j.extras||[], registro:j.registro||[], modulos:j.modulos||{}, nomPend:j.nomPend||0};
+  S = {hoy:j.hoy, festivos:j.festivos||[], empleados:j.empleados||[], inicial:j.inicial||{}, vac:j.vac||[], aus:j.aus||[], extras:j.extras||[], registro:j.registro||[], viajes:j.viajes||[], modulos:j.modulos||{}, nomPend:j.nomPend||0};
   const ultimo = Math.max(+S.hoy.slice(0,4)+1, ANIO_INICIO);
   ANIOS = []; for(let a=ANIO_INICIO; a<=ultimo; a++) ANIOS.push(a);
   if(vista.sesion && vista.sesion.rol==="emp"){ vista.sesion.id = S.empleados[0]?.id; guardarSesion(); }
@@ -903,12 +903,13 @@ function render(){
   if(s && S && ["nominas","guardias"].includes(vista.modulo) && !admin && !moduloVisible(vista.modulo)) vista.modulo=null;
   if(s && S && !s.cambiarPin && vista.modulo==="nominas" && S.modulos.nominas && (!NOM || NOM.quien!==s.token)) queueMicrotask(()=>cargarNominas());
   app.innerHTML = !s ? vAcceso() : s.cambiarPin ? vCambiarPin() : !vista.modulo ? vInicio()
+    : vista.modulo==="viajes" && !admin && S.modulos.viajes ? vViajes()
     : vista.modulo==="horario" ? (admin ? vHorarioAdmin() : vHorarioEmp(s.id))
     : vista.modulo==="nominas" ? (admin ? vNominasAdmin() : vNominasEmp())
     : vista.modulo==="empleados" ? vEmpleadosAdmin()
     : vista.modulo==="guardias" ? vEnPreparacion("Guardias", ICONO.guardias, "Aquí cada empleado verá los sábados que le toca guardia, recibirá un aviso unos días antes y podrá cambiarla con un compañero.", "Cuando tengas el cuadrante de guardias y hayas hablado con el encargado cómo se reparten los refuerzos, pásamelo y lo monto.")
     : (admin ? vAdmin() : vEmpleado(s.id));
-  if(vista.modulo==="horario" && !admin) relojEnMarcha();
+  if((vista.modulo==="horario"||vista.modulo==="viajes") && !admin) relojEnMarcha();
 }
 function rerenderConFoco(nombre){
   render();
@@ -946,6 +947,7 @@ document.addEventListener("click", ev=>{
     case "marcarTodos": document.querySelectorAll("[data-f=darDias] input[name=emp]").forEach(c=>c.checked=b.dataset.v==="1"); break;
     case "inicio": irA(null); break;
     case "fichar": { b.disabled=true; const tipo=b.dataset.v; api("fichar",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(`${tipo==="entrada"?"Entrada":"Salida"} fichada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido fichar"); render(); }); break; }
+    case "viaje": { b.disabled=true; const tipo=b.dataset.v; api("viaje",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}`:`Vuelta apuntada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
     case "regDia": vista.regFecha=b.dataset.v; vista.regEdit=null; render(); break;
     case "regMes": vista.regMes=b.dataset.v; render(); break;
     case "regNuevo": vista.regEdit={emp:b.dataset.emp||"", fecha:b.dataset.f||vista.regFecha||S.hoy}; render(); document.querySelector("[data-f=registro]")?.scrollIntoView({block:"center"}); break;
@@ -1117,7 +1119,7 @@ function irA(modulo){
   if(location.hash !== h) history.pushState(null, "", h || location.pathname);
   render(); window.scrollTo(0,0);
 }
-window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","empleados","horario","nominas","guardias"].includes(m) ? m : null; if(vista.sesion && S) render(); });
+window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","empleados","horario","nominas","guardias","viajes"].includes(m) ? m : null; if(vista.sesion && S) render(); });
 const volverInicio = () => `<button class="enlace volver" data-a="inicio">‹ Inicio</button>`;
 // Apartados en preparación: de momento solo los ve el administrador. Para enseñarlos a todos, poner true.
 const VISIBLE_EMPLEADOS = { nominas: true, guardias: false };
@@ -1128,6 +1130,7 @@ const ICONO = {
   nominas: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 5h17l9 9v29H12z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M29 5v9h9" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M30 25a7 7 0 1 0 0 10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/><path d="M18 28h10M18 32h10" stroke="var(--marca-rojo)" stroke-width="3" stroke-linecap="round"/></svg>`,
   guardias: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4l16 6v12c0 10-7 18-16 22C15 40 8 32 8 22V10z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M17 24l5 5 9-10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
   vacaciones: `<svg viewBox="0 0 48 48" aria-hidden="true"><rect x="6" y="10" width="36" height="32" rx="6" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M6 19h36" stroke="currentColor" stroke-width="3.5"/><path d="M16 5v9M32 5v9" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><rect x="13" y="25" width="9" height="9" rx="2" fill="var(--marca-rojo)"/><rect x="26" y="25" width="9" height="9" rx="2" fill="currentColor" opacity=".35"/></svg>`,
+  viajes: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M4 12h24v22H4z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M28 20h9l7 8v6H28z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><circle cx="14" cy="36" r="4.5" fill="var(--papel)" stroke="var(--marca-rojo)" stroke-width="3.5"/><circle cx="35" cy="36" r="4.5" fill="var(--papel)" stroke="var(--marca-rojo)" stroke-width="3.5"/></svg>`,
   horario: `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="24" cy="25" r="17" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M24 15v11l7 5" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M19 4h10" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/></svg>`
 };
 function vEnPreparacion(titulo, icono, que, falta){
@@ -1154,6 +1157,7 @@ function vInicio(){
     <button class="modulo" data-a="modulo" data-v="vacaciones">${ICONO.vacaciones}<span class="mod-t">${admin?"Vacaciones y ausencias":"Vacaciones"}${pend?` <span class="globo">${pend}</span>`:""}</span><span class="mod-s">${admin ? "Solicitudes, calendario, ausencias y bajas" : `Te quedan ${n(sv.quedan)} ${sv.quedan===1?"día":"días"}`}</span></button>
     ${admin ? `<button class="modulo" data-a="modulo" data-v="empleados">${ICONO.empleados}<span class="mod-t">Empleados</span><span class="mod-s">${(()=>{ const sin=activos().filter(e=>!e.pinCambiado).length; return `${activos().length} en plantilla${sin?` · ${sin} sin entrar aún`:""}`; })()}</span></button>` : ""}
     ${puedeHorario ? `<button class="modulo" data-a="modulo" data-v="horario">${ICONO.horario}<span class="mod-t">Registro horario</span><span class="mod-s">${subHorario}</span></button>` : ""}
+    ${!admin && S.modulos.viajes ? `<button class="modulo" data-a="modulo" data-v="viajes">${ICONO.viajes}<span class="mod-t">Viajes</span><span class="mod-s">${viajeAbierto() ? `De viaje desde ${cuando(viajeAbierto().salida)}` : "Apunta cuándo sales y cuándo vuelves"}</span></button>` : ""}
     ${admin || moduloVisible("nominas") ? `<button class="modulo" data-a="modulo" data-v="nominas">${ICONO.nominas}<span class="mod-t">Nóminas${admin && S.nomPend?` <span class="globo">${S.nomPend}</span>`:""}</span><span class="mod-s">${admin ? (!S.modulos.nominas ? "Falta activarlo en la hoja · solo lo ves tú" : S.nomPend ? `${S.nomPend} ${S.nomPend===1?"petición":"peticiones"} de nóminas antiguas` : "Nóminas de la plantilla") : "Tus nóminas de los últimos 12 meses"}</span></button>` : ""}
     ${admin || moduloVisible("guardias") ? `<button class="modulo" data-a="modulo" data-v="guardias">${ICONO.guardias}<span class="mod-t">Guardias</span><span class="mod-s">${admin && !moduloVisible("guardias") ? "En preparación · solo lo ves tú" : "Tus guardias de los sábados"}</span></button>` : ""}
   </div>`;
@@ -1172,6 +1176,23 @@ const nomMes = m => `${ML[+m.slice(5)-1]} ${m.slice(0,4)}`;
 function selMes(meses, actual){
   const i=meses.indexOf(actual), prev=meses[i-1], next=meses[i+1];
   return `<div class="mes"><button class="btn sec chico" data-a="regMes" data-v="${prev||""}" ${prev?"":"disabled"} aria-label="Mes anterior">‹</button><h2>${nomMes(actual)}</h2><button class="btn sec chico" data-a="regMes" data-v="${next||""}" ${next?"":"disabled"} aria-label="Mes siguiente">›</button></div>`;
+}
+
+/* ============ Viajes (solo conductores) ============ */
+const viajeAbierto = () => S.viajes.find(v=>!v.vuelta);
+const cuando = t => { const [f,h]=t.split(" "); return `${f===S.hoy?"":fc(f)+" a "}las ${h||""}`; };
+function vViajes(){
+  const ab = viajeAbierto(), hechos = S.viajes.filter(v=>v.vuelta).slice(-10).reverse();
+  return `${volverInicio()}<h1>Viajes</h1>
+  <section class="fichaje" style="margin-top:18px">
+    <p class="muted">${fLarga(S.hoy)}</p>
+    <div class="reloj" id="reloj">${horaAhora()}</div>
+    ${ab ? `<button class="fichar salida" data-a="viaje" data-v="vuelta">He vuelto</button><p class="estado-fichaje">De viaje desde <strong>${esc(cuando(ab.salida))}</strong></p>`
+         : `<button class="fichar" data-a="viaje" data-v="salida">Salgo de viaje</button><p class="estado-fichaje muted">Ahora no estás de viaje</p>`}
+    <p class="muted small">En fábrica verán tu nombre en Viajes. Solo se guarda la hora de salida y la de vuelta, no dónde estás.</p>
+  </section>
+  <p class="muted small" style="margin-top:14px">Púlsalo parado, nunca conduciendo. Si se te olvida, díselo a la oficina para que corrija la hora.</p>
+  ${hechos.length?`<section><h2>Últimos viajes</h2><ul class="lista">${hechos.map(v=>`<li><div class="q"><strong>${esc(cuando(v.salida).replace(/^las/,"Hoy, las"))}</strong><span class="muted small">Vuelta: ${esc(cuando(v.vuelta).replace(/^las/,"hoy a las"))}</span></div></li>`).join("")}</ul></section>`:""}`;
 }
 
 function vHorarioEmp(id){
@@ -1436,7 +1457,7 @@ async function activarAvisos(silencioso){
 /* ============ Arranque ============ */
 (async function(){
   try{ const t=localStorage.getItem(CLAVE_SESION); if(t) vista.sesion=JSON.parse(t); }catch(e){}
-  { const m=location.hash.slice(1); if(["vacaciones","empleados","horario","nominas","guardias"].includes(m)) vista.modulo=m; }
+  { const m=location.hash.slice(1); if(["vacaciones","empleados","horario","nominas","guardias","viajes"].includes(m)) vista.modulo=m; }
   render();
   if(vista.sesion && !vista.sesion.cambiarPin){
     const copia = copiaGuardada();
