@@ -21,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-22 b';
+const VERSION_SERVIDOR = '2026-12-22 c';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -428,7 +428,7 @@ const EMP_ = {
     if (p.tipo === 'salida') {
       if (!abiertoHoy) throw new Error('No tienes ninguna entrada abierta hoy. Ficha primero la entrada.');
       if (minutos_(hora_(abiertoHoy[5]), hora) < 1) throw new Error('Acabas de fichar la entrada. Espera un minuto para fichar la salida.');
-      t.hoja.getRange(abiertoHoy.fila, 7, 1, 2).setValues([["'" + hora, horas_(hora_(abiertoHoy[5]), hora)]]);
+      t.hoja.getRange(abiertoHoy.fila, 7, 1, 2).setValues([["'" + hora, horas_(hora_(abiertoHoy[5]), hora, fecha)]]);
       return { hora };
     }
     if (abiertoHoy) throw new Error('Ya tienes una entrada abierta desde las ' + hora_(abiertoHoy[5]) + '. Ficha la salida.');
@@ -447,18 +447,13 @@ const EMP_ = {
       // pulsado sin querer: si no han pasado 2 minutos, el viaje se borra
       if (esFecha_(abierto[4]) && ahora.getTime() - abierto[4].getTime() < 120000) { h.deleteRow(abierto.fila); return { hora, borrado: true }; }
       h.getRange(abierto.fila, 6).setValue(ahora);
-      // Quien usa el registro horario puede terminar la jornada al volver
-      let fichada = '';
-      if (p.fin && String(yo[9] || '').trim() === 'Sí') { try { fichada = ACC_FICHAR_(ses, 'salida'); } catch (e) { fichada = 'NO'; } }
-      return { hora, fichada };
+      return { hora };
     }
     if (p.tipo !== 'salida') throw new Error('Acción no válida.');
     if (abierto) throw new Error('Ya tienes un viaje abierto. Pulsa «He vuelto».');
     h.appendRow([nuevoId_('J'), Number(hoy_().slice(0, 4)), ses.id, yo[1], ahora, '', ahora]);
-    // El viaje es jornada: si usa el registro horario y aún no ha fichado hoy la entrada, se ficha ahora
-    let fichada = '';
-    if (String(yo[9] || '').trim() === 'Sí' && !leerRegistro_(hoy_()).some(r => r.emp === ses.id && r.fecha === hoy_() && !r.salida)) fichada = ACC_FICHAR_(ses, 'entrada');
-    return { hora, fichada };
+    // La jornada (registro horario) la pasa el Panel de producción a partir de este viaje
+    return { hora };
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
   nominas(ses) {
@@ -506,11 +501,11 @@ const ADMIN_ = {
       const r = buscar_(HOJA.reg, p.id), antes = [hora_(r.f[5]), hora_(r.f[6])];
       const cambio = 'Antes: ' + antes[0] + '–' + (antes[1] || 'sin salida');
       const notaFinal = [String(r.f[9] || ''), cambio, nota].filter(Boolean).join(' · ');
-      r.hoja.getRange(r.f.fila, 5, 1, 8).setValues([[fecha, "'" + entrada, salida ? "'" + salida : '', salida ? horas_(entrada, salida) : '',
+      r.hoja.getRange(r.f.fila, 5, 1, 8).setValues([[fecha, "'" + entrada, salida ? "'" + salida : '', salida ? horas_(entrada, salida, fecha) : '',
         ORIGEN_REG.corregido, notaFinal, r.f[10], hoy_()]]);
     } else {
       hojaRegistro_().appendRow([nuevoId_('R'), Number(fecha.slice(0, 4)), p.emp, nombre_(p.emp), fecha, "'" + entrada, salida ? "'" + salida : '',
-        salida ? horas_(entrada, salida) : '', ORIGEN_REG.admin, nota, hoy_(), '']);
+        salida ? horas_(entrada, salida, fecha) : '', ORIGEN_REG.admin, nota, hoy_(), '']);
     }
   },
   registroBorrar(ses, p) { borrarFila_(HOJA.reg, p.id); },
@@ -849,14 +844,22 @@ function hojaRegistro_() {
   return h;
 }
 /** Horas entre dos horas "HH:mm" (si la salida es menor, se entiende que es al día siguiente). */
-function horas_(entrada, salida) { let m = minutos_(entrada, salida); if (m < 0) m += 1440; return Math.round(m / 60 * 100) / 100; }
+// Desayuno: ese rato no cuenta como horas de trabajo, para nadie. Se aplica a los días desde «desde»; los anteriores se quedan como estaban.
+const DESAYUNO = { ini: '10:30', fin: '11:00', desde: '2026-12-01' };
+function horas_(entrada, salida, fecha) {
+  let m = minutos_(entrada, salida); if (m < 0) m += 1440;
+  if (fecha >= DESAYUNO.desde && salida > entrada) {
+    const a = entrada > DESAYUNO.ini ? entrada : DESAYUNO.ini, b = salida < DESAYUNO.fin ? salida : DESAYUNO.fin;
+    if (b > a) m -= minutos_(a, b);
+  }
+  return Math.round(m / 60 * 100) / 100;
+}
 /* ================= Viajes de los conductores =================
    Solo para quien tiene «Sí» en la columna «Conductor» de Empleados. El Panel de producción lee esta pestaña. */
 function conductores_() {
   const v = hoja_(HOJA.emp).getDataRange().getValues(), c = v[0].map(x => String(x).trim()).indexOf('Conductor');
   return c < 0 ? [] : v.slice(1).filter(f => /^s[ií]$/i.test(String(f[c]).trim())).map(f => f[0]);
 }
-function ACC_FICHAR_(ses, tipo) { return EMP_.fichar(ses, { tipo }).hora; }
 function hojaViajes_() {
   const ss = SpreadsheetApp.getActive();
   let h = ss.getSheetByName(HOJA.via);

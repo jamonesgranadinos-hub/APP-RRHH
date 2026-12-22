@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-22 b</p>
+<p class="version">Versión 2026-12-22 c</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -947,7 +947,7 @@ document.addEventListener("click", ev=>{
     case "marcarTodos": document.querySelectorAll("[data-f=darDias] input[name=emp]").forEach(c=>c.checked=b.dataset.v==="1"); break;
     case "inicio": irA(null); break;
     case "fichar": { b.disabled=true; const tipo=b.dataset.v; api("fichar",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(`${tipo==="entrada"?"Entrada":"Salida"} fichada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido fichar"); render(); }); break; }
-    case "viaje": { b.disabled=true; const tipo=b.dataset.v, fin=!!b.dataset.fin; document.querySelectorAll("[data-a=viaje]").forEach(x=>x.disabled=true); api("viaje",{tipo, fin, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}${j.fichada?". Entrada fichada":""}`:j.fichada==="NO"?`Vuelta apuntada a las ${j.hora}. No se ha podido fichar la salida: mírala en Registro horario`:`Vuelta apuntada a las ${j.hora}${j.fichada?". Salida fichada: jornada terminada":""}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
+    case "viaje": { b.disabled=true; const tipo=b.dataset.v; api("viaje",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}`:`Vuelta apuntada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
     case "regDia": vista.regFecha=b.dataset.v; vista.regEdit=null; render(); break;
     case "regMes": vista.regMes=b.dataset.v; render(); break;
     case "regNuevo": vista.regEdit={emp:b.dataset.emp||"", fecha:b.dataset.f||vista.regFecha||S.hoy}; render(); document.querySelector("[data-f=registro]")?.scrollIntoView({block:"center"}); break;
@@ -1167,7 +1167,10 @@ function vInicio(){
 const fh = h => { const m=Math.round((h||0)*60); return `${Math.floor(m/60)} h${m%60?` ${String(m%60).padStart(2,"0")} min`:""}`; };
 const fLarga = s => { const d=D(s); return `${["Domingo","Lunes","Martes","Miércoles","Jueves","Viernes","Sábado"][d.getUTCDay()]}, ${d.getUTCDate()} de ${ML[d.getUTCMonth()]}`; };
 const horaAhora = () => { const d=new Date(); return `${String(d.getHours()).padStart(2,"0")}:${String(d.getMinutes()).padStart(2,"0")}`; };
-function horasDe(r){ if(r.horas!=null) return r.horas; if(r.fecha===S.hoy && r.entrada){ let m=minutos(r.entrada,horaAhora()); return m>0?m/60:0; } return 0; }
+// Igual que en el servidor: el desayuno no cuenta (desde ese día)
+const DESAYUNO = {ini:"10:30", fin:"11:00", desde:"2026-12-01"};
+const notaDes = `<p class="muted small">Las horas no incluyen el desayuno (de ${DESAYUNO.ini} a ${DESAYUNO.fin}) desde el 01/12/2026.</p>`;
+function horasDe(r){ if(r.horas!=null) return r.horas; if(r.fecha===S.hoy && r.entrada){ const h=horaAhora(); let m=minutos(r.entrada,h); if(r.fecha>=DESAYUNO.desde){ const a=r.entrada>DESAYUNO.ini?r.entrada:DESAYUNO.ini, b=h<DESAYUNO.fin?h:DESAYUNO.fin; if(b>a) m-=minutos(a,b); } return m>0?m/60:0; } return 0; }
 let relojId=null;
 function relojEnMarcha(){ clearInterval(relojId); relojId=setInterval(()=>{ const el=document.getElementById("reloj"); if(!el){ clearInterval(relojId); return; } el.textContent=horaAhora(); }, 10000); }
 const parTxt = r => `${r.entrada} – ${r.salida || "<em>dentro</em>"}`;
@@ -1182,15 +1185,14 @@ function selMes(meses, actual){
 const viajeAbierto = () => S.viajes.find(v=>!v.vuelta);
 const cuando = t => { const [f,h]=t.split(" "); return `${f===S.hoy?"":fc(f)+" a "}las ${h||""}`; };
 function vViajes(){
-  const ficho = !!S.empleados[0]?.horario;
   const ab = viajeAbierto(), hechos = S.viajes.filter(v=>v.vuelta).slice(-10).reverse();
   return `${volverInicio()}<h1>Viajes</h1>
   <section class="fichaje" style="margin-top:18px">
     <p class="muted">${fLarga(S.hoy)}</p>
     <div class="reloj" id="reloj">${horaAhora()}</div>
-    ${ab ? `<button class="fichar salida" data-a="viaje" data-v="vuelta">${ficho?"He vuelto y sigo trabajando":"He vuelto"}</button>${ficho?`<button class="fichar" style="margin-top:12px" data-a="viaje" data-v="vuelta" data-fin="1">He vuelto y termino la jornada</button>`:""}<p class="estado-fichaje">De viaje desde <strong>${esc(cuando(ab.salida))}</strong></p>`
+    ${ab ? `<button class="fichar salida" data-a="viaje" data-v="vuelta">He vuelto</button><p class="estado-fichaje">De viaje desde <strong>${esc(cuando(ab.salida))}</strong></p>`
          : `<button class="fichar" data-a="viaje" data-v="salida">Salgo de viaje</button><p class="estado-fichaje muted">Ahora no estás de viaje</p>`}
-    <p class="muted small">En fábrica verán tu nombre en Viajes. Solo se guarda la hora de salida y la de vuelta, no dónde estás.</p>
+    <p class="muted small">En fábrica verán tu nombre en Viajes. Las horas de salida y de vuelta cuentan para tu jornada. No se guarda dónde estás.</p>
   </section>
   <p class="muted small" style="margin-top:14px">Púlsalo parado, nunca conduciendo. Si se te olvida, díselo a la oficina para que corrija la hora.</p>
   ${hechos.length?`<section><h2>Últimos viajes</h2><ul class="lista">${hechos.map(v=>`<li><div class="q"><strong>${esc(cuando(v.salida).replace(/^las/,"Hoy, las"))}</strong><span class="muted small">Vuelta: ${esc(cuando(v.vuelta).replace(/^las/,"hoy a las"))}</span></div></li>`).join("")}</ul></section>`:""}`;
@@ -1204,7 +1206,7 @@ function vHorarioEmp(id){
   const delMes = regs.filter(r=>r.fecha.slice(0,7)===mes);
   const dias = [...new Set(delMes.map(r=>r.fecha))].sort().reverse();
   const totalMes = delMes.reduce((t,r)=>t+horasDe(r),0), totalHoy = hoyRegs.reduce((t,r)=>t+horasDe(r),0);
-  return `${volverInicio()}<h1>Registro horario</h1>
+  return `${volverInicio()}<h1>Registro horario</h1>${notaDes}
   <section class="fichaje" style="margin-top:18px">
     <p class="muted">${fLarga(S.hoy)}</p>
     <div class="reloj" id="reloj">${horaAhora()}</div>
@@ -1250,11 +1252,11 @@ function vHorarioAdmin(){
   ${form}
   <section><div class="mes"><button class="btn sec chico" data-a="regDia" data-v="${mas(fecha,-1)}" aria-label="Día anterior">‹</button><h2 style="text-transform:none">${fLarga(fecha)}${fecha.slice(0,4)!==S.hoy.slice(0,4)?" "+fecha.slice(0,4):""}</h2><button class="btn sec chico" data-a="regDia" data-v="${mas(fecha,1)}" ${fecha>=S.hoy?"disabled":""} aria-label="Día siguiente">›</button>${fecha!==S.hoy?`<button class="enlace" data-a="regDia" data-v="${S.hoy}">Hoy</button>`:""}</div>
     <ul class="lista">${filas || `<li class="vacio">Nadie tiene acceso al registro horario todavía. Dale acceso abajo, en "Quién ficha".</li>`}</ul></section>
-  <section>${selMes(meses, mes)}
+  <section>${selMes(meses, mes)}${notaDes}
     <div style="overflow-x:auto"><table class="tabla"><thead><tr><th>Empleado</th><th class="num">Días</th><th class="num">Horas</th></tr></thead><tbody>
     ${ids.map(eid=>{ const rs=S.registro.filter(r=>r.emp===eid && r.fecha.slice(0,7)===mes); const d=new Set(rs.map(r=>r.fecha)).size; return `<tr style="cursor:default"><td>${esc(emp(eid)?.nombre||eid)}</td><td class="num">${d}</td><td class="num"><strong>${fh(rs.reduce((t,r)=>t+horasDe(r),0))}</strong></td></tr>`; }).join("") || `<tr><td colspan="3" class="muted">Sin fichajes este mes.</td></tr>`}
     </tbody></table></div></section>
-  <section><h2>Quién ficha</h2><p class="muted small" style="margin-bottom:10px">Solo las personas marcadas ven el botón de Registro horario en su app.</p>
+  <section><h2>Quién ficha</h2><p class="muted small" style="margin-bottom:10px">Solo las personas marcadas fichan desde su móvil. La jornada de fábrica, de la tienda y de los viajes llega sola desde el Panel de producción.</p>
     <ul class="lista">${activos().map(e=>`<li style="align-items:center"><div class="q"><strong>${esc(e.nombre)}</strong></div>${e.horario?`<span class="chip ok">Ficha</span><button class="enlace rojo" data-a="regAcceso" data-id="${e.id}" data-v="0">Quitar acceso</button>`:`<button class="btn sec chico" data-a="regAcceso" data-id="${e.id}" data-v="1">Dar acceso</button>`}</li>`).join("")}</ul></section>`;
 }
 
