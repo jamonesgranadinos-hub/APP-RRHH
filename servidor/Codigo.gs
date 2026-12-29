@@ -21,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-29 a';
+const VERSION_SERVIDOR = '2026-12-29 b';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -72,7 +72,7 @@ function despachar_(p) {
   const f = ses.rol === 'admin' ? ADMIN_[p.accion] : EMP_[p.accion];
   if (!f) throw new Error('Acción no permitida.');
   // leer no necesita esperar a nadie; solo las escrituras van de una en una
-  const soloLectura = ['estado', 'nominas', 'verNomina', 'viajesDatos'].indexOf(p.accion) >= 0;
+  const soloLectura = ['estado', 'nominas', 'verNomina', 'viajesDatos', 'viajesAdmin'].indexOf(p.accion) >= 0;
   const lock = soloLectura ? null : LockService.getScriptLock();
   if (lock) lock.waitLock(20000);
   let r;
@@ -546,7 +546,7 @@ const ADMIN_ = {
   estado() {
     const D = leerTodo_();
     return Object.assign({ hoy: hoy_(), cfg: CFG, registro: leerRegistro_(sumar_(hoy_(), -400)),
-      modulos: { nominas: nominasListas_() }, nomPend: peticionesNominas_().filter(x => x.estado === 'pendiente').length }, D);
+      modulos: { nominas: nominasListas_(), viajesAdmin: true }, nomPend: peticionesNominas_().filter(x => x.estado === 'pendiente').length }, D);
   },
   registroAcceso(ses, p) { const r = buscar_(HOJA.emp, p.emp); r.hoja.getRange(r.f.fila, 10).setValue(p.si ? 'Sí' : 'No'); },
   registroGuardar(ses, p) {
@@ -564,6 +564,66 @@ const ADMIN_ = {
     }
   },
   registroBorrar(ses, p) { borrarFila_(HOJA.reg, p.id); },
+  /** Todos los viajes del último año, con las matrículas y lo que queda en el depósito. Si el almacén falla, los viajes se ven igual. */
+  viajesAdmin() {
+    const desde = sumar_(hoy_(), -400), r = { viajes: [], vehiculos: [], deposito: null, almacen: true };
+    if (SpreadsheetApp.getActive().getSheetByName(HOJA.via)) r.viajes = tabla_(HOJA.via).filas.map(datosViaje_).filter(v => !v.salida || v.salida.slice(0, 10) >= desde);
+    try { r.vehiculos = vehiculos_(); r.deposito = Math.round(litrosDeposito_(hojaAlmacen_('Gasoil')) * 10) / 10; } catch (e) { r.almacen = false; }
+    return r;
+  },
+  /** Corrige un viaje (p.id) o añade uno que se olvidó. Los repostajes del depósito se ajustan solos. */
+  viajeGuardar(ses, p) {
+    const cache = CacheService.getScriptCache(), clave = p.rid ? 'vg:' + String(p.rid).slice(0, 60) : '';
+    if (clave && cache.get(clave)) return {};
+    const h = hojaViajes_(), filas = tabla_(HOJA.via).filas, f = p.id ? filas.find(x => String(x[0]) === String(p.id)) : null;
+    if (p.id && !f) throw new Error('Ese viaje ya no existe. Vuelve a abrir el apartado.');
+    const antes = f ? datosViaje_(f) : null;
+    if (f && p.firma !== firmaViaje_(antes)) throw new Error('Este viaje ha cambiado mientras lo corregías. Pulsa Cancelar y ábrelo otra vez.');
+    const emp = f ? String(f[2]) : String(p.emp || ''), nombre = f ? f[3] : nombre_(emp);
+    if (!nombre) throw new Error('Elige el empleado.');
+
+    const salida = fechaHora_(p.salida, 'salida'), vuelta = p.vuelta ? fechaHora_(p.vuelta, 'vuelta') : null, limite = Date.now() + 5 * 60000;
+    if (salida.getTime() > limite || (vuelta && vuelta.getTime() > limite)) throw new Error('No puedes poner una hora que todavía no ha llegado.');
+    if (vuelta && vuelta.getTime() <= salida.getTime()) throw new Error('La vuelta tiene que ser después de la salida.');
+    const ini = momento_(salida), fin = vuelta ? momento_(vuelta) : '9';
+    const pisa = filas.map(datosViaje_).find(v => v.emp === emp && (!f || v.id !== antes.id) && v.salida && v.salida < fin && ini < (v.vuelta || '9'));
+    if (pisa) throw new Error('Se pisa con otro viaje suyo: salida el ' + fechaCorta_(pisa.salida) + ' a las ' + pisa.salida.slice(11) + (pisa.vuelta ? '.' : ', sin vuelta.'));
+
+    const num = (x, que, max, entero) => { if (x === '' || x == null) return 0; const n = Number(x); if (!(n >= 0 && n <= max) || (entero && Math.floor(n) !== n)) throw new Error('Revisa ' + que + '.'); return n; };
+    const km1 = num(p.km1, 'los km de salida', 2999999, true), km2 = num(p.km2, 'los km de vuelta', 2999999, true);
+    const l1 = num(p.l1, 'los litros de la salida (hasta ' + MAX_LITROS + ')', MAX_LITROS), l2 = num(p.l2, 'los litros de la vuelta (hasta ' + MAX_LITROS + ')', MAX_LITROS);
+    let mat = texto_(p.mat, 20);
+    if (mat && !(antes && mat === antes.mat)) { const v = vehiculos_().find(x => claveMat_(x.mat) === claveMat_(mat)); if (!v) throw new Error('Elige una matrícula de la lista.'); mat = v.mat; }
+    if (!mat && (km1 || km2 || l1 || l2)) throw new Error('Elige la matrícula del vehículo.');
+    if ((l1 && !km1) || (l2 && !km2)) throw new Error('Para apuntar un repostaje hacen falta también los km.');
+    if (!vuelta && (km2 || l2)) throw new Error('Has puesto km o litros de la vuelta, pero falta la hora de vuelta.');
+    if (km1 && km2 && km2 < km1) throw new Error('Los km de vuelta no pueden ser menos que los de salida.');
+    if (!p.confirmado) {
+      const dudas = [];
+      if (km1 && km2 && km2 - km1 > 5000) dudas.push('Salen ' + miles_(km2 - km1) + ' km en un solo viaje.');
+      [l1, l2].forEach(l => { if (l > 200) dudas.push('Has puesto ' + num_(l) + ' litros.'); });
+      if (dudas.length) return { confirmar: dudas.join(' ') };
+    }
+
+    const id = f ? antes.id : nuevoId_('J'), ahora = { id, emp, nombre, salida: ini, vuelta: vuelta ? fin : '', mat, km1, l1, km2, l2 };
+    if (f && firmaViaje_(ahora) === firmaViaje_(antes)) return { igual: true };
+    const cambio = cambiosViaje_(antes, ahora), nota = Utilities.formatDate(new Date(), zona_(), 'dd/MM/yyyy') + ' · ' + (f ? 'Antes: ' + cambio : 'Apuntado por el administrador');
+    if (String(h.getRange(1, 13).getValue() || '') !== 'Correcciones') h.getRange(1, 13).setValue('Correcciones').setFontWeight('bold');
+    // si la hora no se ha tocado se deja la original, con sus segundos
+    const fila = [id, Number(ini.slice(0, 4)), emp, nombre, antes && antes.salida === ini ? f[4] : salida, vuelta ? (antes && antes.vuelta === fin ? f[5] : vuelta) : '',
+      f ? f[6] : new Date(), mat, km1 || '', l1 || '', km2 || '', l2 || '', [f ? String(f[12] || '') : '', nota].filter(Boolean).join('\n').slice(-3000)];
+    const deshacer = ajustarRepostajes_(antes, ahora, { salida, vuelta });
+    try { if (f) h.getRange(f.fila, 1, 1, 13).setValues([fila]); else h.appendRow(fila); }
+    catch (e) { deshacer(); console.warn('Viaje: ' + e.message); throw new Error('No se ha podido guardar el viaje. Vuelve a probar.'); }
+    if (clave) cache.put(clave, '1', 21600);
+    return {};
+  },
+  viajeBorrar(ses, p) {
+    const r = buscar_(HOJA.via, p.id), antes = datosViaje_(r.f);
+    if (p.firma !== firmaViaje_(antes)) throw new Error('Este viaje ha cambiado mientras lo corregías. Pulsa Cancelar y ábrelo otra vez.');
+    const deshacer = ajustarRepostajes_(antes, Object.assign({}, antes, { l1: 0, l2: 0 }), {});
+    try { r.hoja.deleteRow(r.f.fila); } catch (e) { deshacer(); throw new Error('No se ha podido borrar el viaje. Vuelve a probar.'); }
+  },
   aprobar(ses, p) {
     const r = buscar_(HOJA.vac, p.id), D = leerTodo_();
     const v = D.vac.find(x => x.id === String(p.id));
@@ -978,6 +1038,53 @@ function quitarRepostaje_(marca) {
   if (!f) return;
   gas.getRange(f.fila, 1, 1, 6).setValues([['', '', '', '', '', '']]);
   gas.getRange(f.fila, 9).setValue('');
+}
+/* ----- Correcciones de viajes hechas por el administrador ----- */
+function datosViaje_(f) {
+  return { id: String(f[0]), emp: String(f[2]), nombre: String(f[3]), salida: momento_(f[4]), vuelta: momento_(f[5]), mat: String(f[7] || ''), km1: Number(f[8]) || 0, l1: Number(f[9]) || 0, km2: Number(f[10]) || 0, l2: Number(f[11]) || 0, nota: String(f[12] || '') };
+}
+/** Sirve para saber si el viaje ha cambiado (por ejemplo, el conductor pulsa «He vuelto») mientras se corregía. */
+function firmaViaje_(v) { return [v.salida, v.vuelta, v.mat, v.km1, v.l1, v.km2, v.l2].join('|'); }
+function fechaHora_(s, que) {
+  const m = String(s || '').replace('T', ' ').slice(0, 16);
+  if (!/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}$/.test(m)) throw new Error('Pon el día y la hora de ' + que + '.');
+  const d = Utilities.parseDate(m, zona_(), 'yyyy-MM-dd HH:mm');
+  if (momento_(d) !== m) throw new Error('La hora de ' + que + ' no es válida.');
+  return d;
+}
+function cambiosViaje_(a, b) {
+  if (!a) return '';
+  const n = { salida: 'salida', vuelta: 'vuelta', mat: 'matrícula', km1: 'km salida', l1: 'litros salida', km2: 'km vuelta', l2: 'litros vuelta' };
+  return Object.keys(n).filter(k => a[k] !== b[k]).map(k => n[k] + ' ' + (a[k] || 'sin poner')).join(', ');
+}
+/**
+ * Pone, cambia o quita en el depósito los repostajes de un viaje. Solo toca el que ha cambiado.
+ * Si algo falla, deja el depósito como estaba; si va bien, devuelve cómo deshacerlo.
+ */
+function ajustarRepostajes_(a, b, horas) {
+  const lados = [['salida', 'km1', 'l1'], ['vuelta', 'km2', 'l2']].filter(([t, km, l]) => {
+    const x = v => v && v[l] ? [v[t], v.mat, v[km], v[l]].join('|') : '';
+    return x(a) !== x(b);
+  });
+  if (!lados.length) return () => {};
+  const gas = hojaAlmacen_('Gasoil'), hechos = [];
+  const deshacer = () => hechos.reverse().forEach(h => { gas.getRange(h.fila, 1, 1, 6).setValues([h.v.slice(0, 6)]); gas.getRange(h.fila, 9).setValue(h.v[8]); });
+  try {
+    lados.forEach(([t, km, l]) => {
+      const marca = marcaViaje_(b.id, t), esta = filasGasoil_(gas).find(x => x[8] === marca);
+      if (esta) hechos.push({ fila: esta.fila, v: esta.slice(0, 9) });
+      if (!b[l]) { if (esta) quitarRepostaje_(marca); return; }
+      if (esta) { gas.getRange(esta.fila, 1, 1, 6).setValues([[horas[t], 'Repostaje', b.nombre, b.mat, b[km], b[l]]]); return; }
+      const fila = filasGasoil_(gas).reduce((m, f) => Math.max(m, f.fila), 1) + 1;
+      hechos.push({ fila, v: ['', '', '', '', '', '', '', '', ''] });
+      apuntarRepostaje_(gas, { fecha: horas[t], conductor: b.nombre, mat: b.mat, km: b[km], litros: b[l], marca });
+    });
+  } catch (e) {
+    console.warn('Repostaje: ' + e.message);
+    try { deshacer(); } catch (e2) { console.warn('Deshacer: ' + e2.message); }
+    throw new Error('No se ha podido cambiar el gasoil y no se ha guardado nada. Vuelve a probar.');
+  }
+  return deshacer;
 }
 function momento_(v) { return esFecha_(v) ? Utilities.formatDate(v, zona_(), "yyyy-MM-dd HH:mm") : String(v || '').trim(); }
 function viajesDe_(id) {
