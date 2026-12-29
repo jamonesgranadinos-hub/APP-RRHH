@@ -41,7 +41,10 @@ html,body{margin:0}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior-y:none}
 body{overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,a,input,select,label{touch-action:manipulation}
-input[type=date],input[type=time],input[type=datetime-local]{-webkit-appearance:none;appearance:none;min-width:0;display:block;text-align:left}
+input[type=date],input[type=time],input[type=datetime-local]{-webkit-appearance:none;appearance:none;min-width:0;max-width:100%;display:block;text-align:left}
+/* iPhone (Safari): el valor de la fecha sale centrado y con otra altura */
+input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value,input[type=datetime-local]::-webkit-date-and-time-value{text-align:left;margin:0;min-height:1.2em}
+@supports (-webkit-touch-callout:none){ input[type=date]:not(.demo input),input[type=time],input[type=datetime-local]{height:50px;line-height:1.2} input[type=date]::-webkit-datetime-edit{padding:0} }
 body{background:var(--cal);color:var(--tinta);font-family:var(--texto);font-size:17px;line-height:1.5;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--azafran);outline-offset:2px}
