@@ -41,7 +41,7 @@ html,body{margin:0}
 html{-webkit-text-size-adjust:100%;text-size-adjust:100%;overscroll-behavior-y:none}
 body{overflow-x:clip;-webkit-tap-highlight-color:transparent}
 button,a,input,select,label{touch-action:manipulation}
-input[type=date],input[type=time]{-webkit-appearance:none;appearance:none;min-width:0;display:block;text-align:left}
+input[type=date],input[type=time],input[type=datetime-local]{-webkit-appearance:none;appearance:none;min-width:0;display:block;text-align:left}
 body{background:var(--cal);color:var(--tinta);font-family:var(--texto);font-size:17px;line-height:1.5;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
 :focus-visible{outline:3px solid var(--azafran);outline-offset:2px}
@@ -74,7 +74,7 @@ section{margin-top:36px}
 /* formularios */
 .campo{display:flex;flex-direction:column;gap:6px;min-width:0}
 .campo span{font-weight:700;font-size:15px}
-input[type=text],input[type=password],input[type=date],input[type=time],input[type=number],select,textarea{
+input[type=text],input[type=password],input[type=date],input[type=time],input[type=datetime-local],input[type=number],select,textarea{
   width:100%;background:var(--papel);border:1.5px solid var(--linea);border-radius:var(--r);padding:12px 14px;min-height:50px}
 input:focus,select:focus,textarea:focus{border-color:var(--pino-2);outline:none;box-shadow:0 0 0 3px var(--pino-claro)}
 textarea{min-height:80px;resize:vertical}

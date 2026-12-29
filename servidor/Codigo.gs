@@ -1055,7 +1055,7 @@ function fechaHora_(s, que) {
 function cambiosViaje_(a, b) {
   if (!a) return '';
   const n = { salida: 'salida', vuelta: 'vuelta', mat: 'matrícula', km1: 'km salida', l1: 'litros salida', km2: 'km vuelta', l2: 'litros vuelta' };
-  return Object.keys(n).filter(k => a[k] !== b[k]).map(k => n[k] + ' ' + (a[k] || 'sin poner')).join(', ');
+  return Object.keys(n).filter(k => a[k] !== b[k]).map(k => n[k] + ' ' + (!a[k] ? 'sin poner' : k === 'salida' || k === 'vuelta' ? a[k].slice(8, 10) + '/' + a[k].slice(5, 7) + '/' + a[k].slice(0, 4) + ' ' + a[k].slice(11) : num_(a[k]))).join(', ');
 }
 /**
  * Pone, cambia o quita en el depósito los repostajes de un viaje. Solo toca el que ha cambiado.
