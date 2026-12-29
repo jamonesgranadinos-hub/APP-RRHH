@@ -467,7 +467,8 @@ const EMP_ = {
     if (!salida && !abierto) throw new Error('No tienes ningún viaje abierto.');
     if (p.km == null) throw new Error('La app de tu móvil está sin actualizar. Ciérrala del todo y vuelve a abrirla.');
 
-    const v = vehiculos_().find(x => claveMat_(x.mat) === claveMat_(p.matricula));
+    // se vuelve con el mismo vehículo con el que se salió; solo se pregunta si el viaje se abrió en el panel, sin matrícula
+    const v = !salida && abierto[7] ? { mat: String(abierto[7]) } : vehiculos_().find(x => claveMat_(x.mat) === claveMat_(p.matricula));
     if (!v) throw new Error('Elige la matrícula del vehículo.');
     const km = Number(p.km), litros = p.reposta ? Number(p.litros) : 0;
     if (!(km > 0 && km < 3000000) || Math.floor(km) !== km) throw new Error('Pon los km del vehículo, sin decimales.');

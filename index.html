@@ -1223,14 +1223,14 @@ async function enviarViaje(confirmado){
   }catch(e){ f.enviando=false; if(!vista.sesion) return; f.error=e.message||"No se ha podido apuntar. Vuelve a probar."; render(); }
 }
 function vViajeForm(){
-  const f=vista.vj, sale=f.tipo==="salida", v=(f.vehiculos||[]).find(x=>x.mat===f.mat);
+  const f=vista.vj, sale=f.tipo==="salida", fijo=!sale && !!(viajeAbierto()||{}).mat, v=(f.vehiculos||[]).find(x=>x.mat===f.mat);
   const cab=`<button class="enlace" data-a="vjCancelar">‹ Volver</button><h1>${sale?"Salgo de viaje":"He vuelto"}</h1>`;
   if(f.fallo) return `${cab}<div class="aviso mal" style="margin-top:18px">${esc(f.fallo)} <button class="enlace" data-a="viaje" data-v="${f.tipo}">Volver a probar</button></div>`;
   if(!f.vehiculos) return `${cab}<p class="espera">Cargando matrículas…</p>`;
   const op=(name,val,txt,sub)=>`<label class="opcion"><input type="radio" name="${name}" value="${esc(val)}" data-vj ${f[name.slice(3)]===val?"checked":""}><span><strong>${esc(txt)}</strong>${sub?`<span class="muted small">${esc(sub)}</span>`:""}</span></label>`;
   return `${cab}
   <form data-f="viaje" novalidate class="bloque" style="margin-top:18px">
-    <h3>¿Qué vehículo?</h3><div class="opciones opciones-fila" role="radiogroup" aria-label="Matrícula">${f.vehiculos.map(x=>op("vj_mat",x.mat,x.mat,x.nombre)).join("")||`<p class="muted">No hay vehículos dados de alta en la app de almacén.</p>`}</div>
+    ${fijo?`<p class="muted small">Vehículo</p><p style="font-size:22px;font-weight:800">${esc(f.mat)}${v&&v.nombre?` <span class="muted small" style="font-weight:400">${esc(v.nombre)}</span>`:""}</p>`:`<h3>¿Qué vehículo?</h3><div class="opciones opciones-fila" role="radiogroup" aria-label="Matrícula">${f.vehiculos.map(x=>op("vj_mat",x.mat,x.mat,x.nombre)).join("")||`<p class="muted">No hay vehículos dados de alta en la app de almacén.</p>`}</div>`}
     <label class="campo" style="margin-top:20px"><span>Km actuales del vehículo</span><input type="text" inputmode="numeric" name="vj_km" value="${esc(f.km)}" data-vj autocomplete="off" maxlength="9" style="font-size:22px"></label>
     <p class="muted small" id="vjUlt" style="margin-top:6px">${v&&v.km?`Lo último apuntado: ${v.km.toLocaleString("es-ES")} km`:""}</p>
     <h3 style="margin-top:20px">¿Has repostado?</h3><div class="opciones" style="grid-template-columns:1fr 1fr" role="radiogroup" aria-label="Has repostado">${op("vj_repo","si","Sí")}${op("vj_repo","no","No")}</div>
