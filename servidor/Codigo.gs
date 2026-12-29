@@ -21,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-29 b';
+const VERSION_SERVIDOR = '2026-12-29 c';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -361,7 +361,7 @@ const EMP_ = {
     const D = leerTodo_(), id = ses.id, yo = D.empleados.find(e => e.id === id);
     if (!yo || !yo.activo) throw new Error('Este usuario ya no tiene acceso a la app.');
     const conductor = conductores_().indexOf(id) >= 0;
-    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor, gasoil: conductor }, viajes: conductor ? viajesDe_(id) : [],
+    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor, gasoil: conductor, repostar: conductor }, viajes: conductor ? viajesDe_(id) : [],
       empleados: [{ id: yo.id, nombre: yo.nombre, pinCambiado: yo.pinCambiado, activo: true, horario: yo.horario }],
       registro: yo.horario ? leerRegistro_(sumar_(hoy_(), -70)).filter(r => r.emp === id) : [],
       inicial: D.inicial[id] != null ? { [id]: D.inicial[id] } : {},
@@ -475,11 +475,7 @@ const EMP_ = {
     if (p.reposta && !(litros > 0 && litros <= MAX_LITROS)) throw new Error('Pon los litros repostados (hasta ' + MAX_LITROS + ').');
     const gas = hojaAlmacen_('Gasoil');
     if (!p.confirmado) {
-      const dudas = [], ult = ultimoKm_(v.mat, gas);
-      if (ult && km < ult) dudas.push('Has puesto ' + miles_(km) + ' km y lo último apuntado de ' + v.mat + ' son ' + miles_(ult) + ' km.');
-      if (ult && km > ult + 5000) dudas.push('Son ' + miles_(km - ult) + ' km más que la última vez (' + miles_(ult) + ').');
-      if (litros > 200) dudas.push('Has puesto ' + num_(litros) + ' litros.');
-      if (litros && repostajeRepetido_(gas, v.mat, litros, ahora)) dudas.push('Hoy ya hay apuntados ' + num_(litros) + ' litros de ' + v.mat + '. Si es el mismo repostaje, pon que no has repostado.');
+      const dudas = dudasVehiculo_(gas, v.mat, km, litros, ahora, 'pon que no has repostado');
       if (dudas.length) return { confirmar: dudas.join(' ') };
     }
 
@@ -511,6 +507,39 @@ const EMP_ = {
     return res;
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
+  /** Repostaje sin viaje (por adelantado). p.quitar deshace el que se acaba de apuntar. */
+  repostar(ses, p) {
+    if (conductores_().indexOf(ses.id) < 0) throw new Error('No tienes activado el apartado de viajes.');
+    const yo = tabla_(HOJA.emp).filas.find(f => f[0] === ses.id);
+    if (!yo || String(yo[5]).trim() === 'No') throw new Error('Este usuario ya no tiene acceso a la app.');
+    const ahora = new Date(), gas = hojaAlmacen_('Gasoil');
+    if (p.quitar) {
+      const marca = marcaRepostaje_(ses.id, p.quitar), f = filasGasoil_(gas).find(x => x[8] === marca);
+      if (!f) throw new Error('Ese repostaje ya no está apuntado.');
+      if (!esFecha_(f[0]) || ahora.getTime() - f[0].getTime() > MIN_QUITAR_VIAJE * 60000) throw new Error('Ya han pasado más de ' + MIN_QUITAR_VIAJE + ' minutos. Pide a la oficina que lo corrija.');
+      quitarRepostaje_(marca);
+      return {};
+    }
+    const cache = CacheService.getScriptCache(), clave = p.rid ? 'rp:' + ses.id + ':' + String(p.rid).slice(0, 60) : '';
+    if (clave && cache.get(clave)) return JSON.parse(cache.get(clave));
+    hojaViajes_();
+    if (tabla_(HOJA.via).filas.some(f => f[2] === ses.id && String(f[5]).trim() === '')) throw new Error('Estás de viaje. Apunta el gasoil al pulsar «He vuelto».');
+    const v = vehiculos_().find(x => claveMat_(x.mat) === claveMat_(p.matricula));
+    if (!v) throw new Error('Elige la matrícula del vehículo.');
+    const km = Number(p.km), litros = Number(p.litros);
+    if (!(km > 0 && km < 3000000) || Math.floor(km) !== km) throw new Error('Pon los km del vehículo, sin decimales.');
+    if (!(litros > 0 && litros <= MAX_LITROS)) throw new Error('Pon los litros repostados (hasta ' + MAX_LITROS + ').');
+    if (!p.confirmado) {
+      const dudas = dudasVehiculo_(gas, v.mat, km, litros, ahora, 'no lo apuntes otra vez');
+      if (dudas.length) return { confirmar: dudas.join(' ') };
+    }
+    const id = nuevoId_('G'), marca = marcaRepostaje_(ses.id, id);
+    try { apuntarRepostaje_(gas, { fecha: ahora, conductor: yo[1], mat: v.mat, km, litros, marca }); }
+    catch (e) { console.warn('Repostaje: ' + e.message); try { quitarRepostaje_(marca); } catch (e2) {} throw new Error('No se ha podido apuntar el gasoil. Vuelve a probar.'); }
+    const res = { id, litros, mat: v.mat, hora: Utilities.formatDate(ahora, zona_(), 'HH:mm') };
+    if (clave) cache.put(clave, JSON.stringify(res), 21600);
+    return res;
+  },
   nominas(ses) {
     comprobarNominas_();
     const mias = nominasDe_(ses.id), lim = limiteNominas_(), acceso = accesoNominas_(ses.id);
@@ -566,9 +595,13 @@ const ADMIN_ = {
   registroBorrar(ses, p) { borrarFila_(HOJA.reg, p.id); },
   /** Todos los viajes del último año, con las matrículas y lo que queda en el depósito. Si el almacén falla, los viajes se ven igual. */
   viajesAdmin() {
-    const desde = sumar_(hoy_(), -400), r = { viajes: [], vehiculos: [], deposito: null, almacen: true };
+    const desde = sumar_(hoy_(), -400), r = { viajes: [], repostajes: [], vehiculos: [], deposito: null, almacen: true };
     if (SpreadsheetApp.getActive().getSheetByName(HOJA.via)) r.viajes = tabla_(HOJA.via).filas.map(datosViaje_).filter(v => !v.salida || v.salida.slice(0, 10) >= desde);
-    try { r.vehiculos = vehiculos_(); r.deposito = Math.round(litrosDeposito_(hojaAlmacen_('Gasoil')) * 10) / 10; } catch (e) { r.almacen = false; }
+    try {
+      const gas = hojaAlmacen_('Gasoil');
+      r.vehiculos = vehiculos_(); r.deposito = Math.round(litrosDeposito_(gas) * 10) / 10;
+      r.repostajes = filasGasoil_(gas).filter(sueltoGasoil_).map(datosRepostaje_).filter(x => !x.fecha || x.fecha.slice(0, 10) >= desde);
+    } catch (e) { r.almacen = false; }
     return r;
   },
   /** Corrige un viaje (p.id) o añade uno que se olvidó. Los repostajes del depósito se ajustan solos. */
@@ -617,6 +650,26 @@ const ADMIN_ = {
     catch (e) { deshacer(); console.warn('Viaje: ' + e.message); throw new Error('No se ha podido guardar el viaje. Vuelve a probar.'); }
     if (clave) cache.put(clave, '1', 21600);
     return {};
+  },
+  /** Corrige o borra un repostaje sin viaje (del móvil o de la tablet). Los de un viaje se cambian en el viaje. */
+  repostajeGuardar(ses, p) {
+    const gas = hojaAlmacen_('Gasoil'), f = filaRepostaje_(gas, p), antes = datosRepostaje_(f);
+    let mat = texto_(p.mat, 20);
+    if (mat !== antes.mat) { const v = vehiculos_().find(x => claveMat_(x.mat) === claveMat_(mat)); if (!v) throw new Error('Elige una matrícula de la lista.'); mat = v.mat; }
+    const km = Number(p.km), litros = Number(p.litros);
+    if (!(km > 0 && km < 3000000) || Math.floor(km) !== km) throw new Error('Pon los km del vehículo, sin decimales.');
+    if (!(litros > 0 && litros <= MAX_LITROS)) throw new Error('Pon los litros repostados (hasta ' + MAX_LITROS + ').');
+    if (litros > 200 && litros !== antes.litros && !p.confirmado) return { confirmar: 'Has puesto ' + num_(litros) + ' litros.' };
+    if (mat === antes.mat && km === antes.km && litros === antes.litros) return { igual: true };
+    const nota = 'Corregido el ' + Utilities.formatDate(new Date(), zona_(), 'dd/MM/yyyy') + '. Antes: ' + antes.mat + ', ' + miles_(antes.km) + ' km, ' + num_(antes.litros) + ' l';
+    try { gas.getRange(f.fila, 4, 1, 3).setValues([[mat, km, litros]]); gas.getRange(f.fila, 9).setValue([String(f[8] || ''), nota].filter(Boolean).join(' · ').slice(-2000)); }
+    catch (e) { console.warn('Repostaje: ' + e.message); try { gas.getRange(f.fila, 4, 1, 3).setValues([[f[3], f[4], f[5]]]); } catch (e2) {} throw new Error('No se ha podido cambiar el repostaje. Vuelve a probar.'); }
+    return {};
+  },
+  repostajeBorrar(ses, p) {
+    const gas = hojaAlmacen_('Gasoil'), f = filaRepostaje_(gas, p);
+    gas.getRange(f.fila, 1, 1, 6).setValues([['', '', '', '', '', '']]);
+    gas.getRange(f.fila, 9).setValue('');
   },
   viajeBorrar(ses, p) {
     const r = buscar_(HOJA.via, p.id), antes = datosViaje_(r.f);
@@ -1000,6 +1053,25 @@ function hojaAlmacen_(nombre) {
 const miles_ = x => String(x).replace(/\B(?=(\d{3})+$)/g, '.');
 const claveMat_ = m => String(m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 const marcaViaje_ = (id, tipo) => 'App RRHH · viaje ' + id + ' · ' + tipo;
+const marcaRepostaje_ = (emp, id) => 'App RRHH · repostaje sin viaje ' + emp + '-' + String(id);
+/** Repostajes que no son de un viaje de esta app. */
+const sueltoGasoil_ = f => f[1] === 'Repostaje' && String(f[8]).indexOf('App RRHH · viaje ') !== 0;
+function datosRepostaje_(f) { return { fila: f.fila, fecha: momento_(f[0]), nombre: String(f[2] || ''), mat: String(f[3] || ''), km: Number(f[4]) || 0, litros: Number(f[5]) || 0, movil: String(f[8]).indexOf('App RRHH') === 0 }; }
+/** Busca la fila y comprueba que sigue siendo el mismo repostaje que vio el administrador. */
+function filaRepostaje_(gas, p) {
+  const f = filasGasoil_(gas).filter(sueltoGasoil_).find(x => x.fila === Number(p.fila)), d = f && datosRepostaje_(f);
+  if (!f || [d.fecha, d.nombre, d.mat, d.km, d.litros].join('|') !== p.firma) throw new Error('Este repostaje ha cambiado mientras lo corregías. Pulsa Cancelar y ábrelo otra vez.');
+  return f;
+}
+/** Avisos antes de guardar, cuando los km o los litros no cuadran con lo ya apuntado. */
+function dudasVehiculo_(gas, mat, km, litros, dia, siEsElMismo) {
+  const dudas = [], ult = ultimoKm_(mat, gas);
+  if (ult && km < ult) dudas.push('Has puesto ' + miles_(km) + ' km y lo último apuntado de ' + mat + ' son ' + miles_(ult) + ' km.');
+  if (ult && km > ult + 5000) dudas.push('Son ' + miles_(km - ult) + ' km más que la última vez (' + miles_(ult) + ').');
+  if (litros > 200) dudas.push('Has puesto ' + num_(litros) + ' litros.');
+  if (litros && repostajeRepetido_(gas, mat, litros, dia)) dudas.push('Hoy ya hay apuntados ' + num_(litros) + ' litros de ' + mat + '. Si es el mismo repostaje, ' + siEsElMismo + '.');
+  return dudas;
+}
 function vehiculos_() {
   const h = hojaAlmacen_('Vehículos'), n = h.getLastRow() - 1;
   return n < 1 ? [] : h.getRange(2, 1, n, 2).getValues().filter(f => String(f[0]).trim()).map(f => ({ mat: String(f[0]).trim(), nombre: String(f[1] || '').trim() }));

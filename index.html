@@ -254,7 +254,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-29 b</p>
+<p class="version">Versión 2026-12-29 c</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -873,7 +873,7 @@ function refrescarPorDetras(minSegundos=0){
   if(Date.now()-ultimaCarga < minSegundos*1000) return;
   recargar(true).then(()=>{ if(!hayAlgoEscrito() && !document.body.classList.contains("cargando")) render(); }).catch(()=>{});
 }
-function cerrarSesion(){ NOM=null; VIA=null; cerrarVisor(); borrarCopia(); vista={...vista, sesion:null, emp:null, sim:{}, rechazando:null, anio:null, confirmSalida:null, cerrando:null, modulo:null, regEdit:null, vj:null, vg:null}; S=null; guardarSesion(); if(location.hash) history.replaceState(null,"",location.pathname); render(); }
+function cerrarSesion(){ NOM=null; VIA=null; cerrarVisor(); borrarCopia(); vista={...vista, sesion:null, emp:null, sim:{}, rechazando:null, anio:null, confirmSalida:null, cerrando:null, modulo:null, regEdit:null, vj:null, vg:null, rep:null}; S=null; guardarSesion(); if(location.hash) history.replaceState(null,"",location.pathname); render(); }
 // Hace una acción en la hoja, vuelve a leer los datos y avisa
 async function hacer(accion, datos, mensaje, despues){
   try{
@@ -949,6 +949,9 @@ document.addEventListener("click", ev=>{
     case "marcarTodos": document.querySelectorAll("[data-f=darDias] input[name=emp]").forEach(c=>c.checked=b.dataset.v==="1"); break;
     case "inicio": irA(null); break;
     case "fichar": { b.disabled=true; const tipo=b.dataset.v; api("fichar",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(`${tipo==="entrada"?"Entrada":"Salida"} fichada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido fichar"); render(); }); break; }
+    case "rgCorregir": { const x=VIA.datos.repostajes.find(y=>y.fila===+id); if(x){ vista.vg={...x, rep:true, firma:[x.fecha,x.nombre,x.mat,x.km,x.litros].join("|"), litros:String(x.litros).replace(".",","), error:"", duda:"", borrar:false}; render(); window.scrollTo(0,0); } break; }
+    case "rgConfirmar": guardarRg(true); break;
+    case "rgBorrarSi": guardarRg(false,true); break;
     case "vgNuevo": vista.vg=nuevoVg(null); render(); window.scrollTo(0,0); break;
     case "vgCorregir": { const v=VIA.datos.viajes.find(x=>x.id===id); if(v){ vista.vg=nuevoVg(v); render(); window.scrollTo(0,0); } break; }
     case "vgCancelar": vista.vg=null; render(); cargarViajesAdmin(); break;
@@ -960,6 +963,8 @@ document.addEventListener("click", ev=>{
     case "vgCargar": VIA=null; render(); break;
     case "vjCancelar": vista.vj=null; render(); break;
     case "vjConfirmar": enviarViaje(true); break;
+    case "repQuitar": b.disabled=true; api("repostar",{quitar:vista.rep.id}).then(()=>{ vista.rep=null; render(); toast("Repostaje quitado"); }).catch(e=>{ toast(e.message||"No se ha podido quitar"); render(); }); break;
+    case "repostar": abrirViaje("gasoil"); break;
     case "vjQuitar": b.disabled=true; api("viaje",{tipo:"quitar", conEstado:true}).then(j=>{ if(j.datos) aplicarEstado(j.datos); render(); toast("Viaje quitado"); }).catch(e=>{ toast(e.message||"No se ha podido quitar"); render(); }); break;
     case "viaje": { if(S.modulos.gasoil){ abrirViaje(b.dataset.v); break; }   // hasta que la hoja se actualice, funciona como antes
       b.disabled=true; const tipo=b.dataset.v; api("viaje",{tipo, conEstado:true}).then(async j=>{ if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); toast(j.borrado?"Viaje quitado: lo acababas de apuntar":tipo==="salida"?`Buen viaje. Salida a las ${j.hora}`:`Vuelta apuntada a las ${j.hora}`); }).catch(e=>{ toast(e.message||"No se ha podido apuntar"); render(); }); break; }
@@ -1029,6 +1034,7 @@ document.addEventListener("submit", async ev=>{
   const f=ev.target, d=Object.fromEntries(new FormData(f)), tipo=f.dataset.f;
   const err=(sel,t)=>{ const el=document.getElementById(sel); if(el) el.innerHTML=`<div class="aviso mal">${esc(t)}</div>`; };
   if(tipo==="viaje"){ enviarViaje(false); return; }
+  if(tipo==="repAdmin"){ guardarRg(false); return; }
   if(tipo==="viajeAdmin"){ guardarVg(false); return; }
   if(tipo==="entrar"){
     const admin = vista.modo==="admin";
@@ -1141,7 +1147,7 @@ document.addEventListener("submit", async ev=>{
 
 /* ============ Inicio y navegación ============ */
 function irA(modulo){
-  vista.modulo = modulo; vista.vj=null; vista.vg=null; VIA=null; vista.emp=null; vista.sim={}; vista.regEdit=null;
+  vista.modulo = modulo; vista.vj=null; vista.vg=null; vista.rep=null; VIA=null; vista.emp=null; vista.sim={}; vista.regEdit=null;
   const h = modulo ? "#"+modulo : "";
   if(location.hash !== h) history.pushState(null, "", h || location.pathname);
   render(); window.scrollTo(0,0);
@@ -1212,7 +1218,7 @@ function selMes(meses, actual){
 /* ============ Viajes (solo conductores) ============ */
 const viajeAbierto = () => S.viajes.find(v=>!v.vuelta);
 const cuando = t => { const [f,h]=t.split(" "); return `${f===S.hoy?"":fc(f)+" a "}las ${h||""}`; };
-const nuevoViajeForm = tipo => ({tipo, mat:tipo==="vuelta" ? (viajeAbierto()||{}).mat||"" : "", km:"", repo:"", litros:"", rid:Date.now().toString(36)+Math.random().toString(36).slice(2,8), error:"", duda:""});
+const nuevoViajeForm = tipo => ({tipo, mat:tipo==="vuelta" ? (viajeAbierto()||{}).mat||"" : "", km:"", repo:tipo==="gasoil"?"si":"", litros:"", rid:Date.now().toString(36)+Math.random().toString(36).slice(2,8), error:"", duda:""});
 const hace = t => (new Date(S.hoy+"T"+horaAhora()) - new Date(t.replace(" ","T")))/60000;
 async function abrirViaje(tipo){
   vista.vj = nuevoViajeForm(tipo); render(); window.scrollTo(0,0);
@@ -1230,6 +1236,13 @@ async function enviarViaje(confirmado){
   if(f.error){ render(); return; }
   f.enviando=true; render();
   try{
+    if(f.tipo==="gasoil"){
+      const g = await api("repostar",{matricula:f.mat, km, litros, confirmado:!!confirmado, rid:f.rid});
+      f.enviando=false;
+      if(g.confirmar){ f.duda=g.confirmar; render(); return; }
+      vista.vj=null; vista.rep={id:g.id, txt:`${n(g.litros)} litros · ${g.mat} · ${g.hora}`, t:Date.now()};
+      render(); window.scrollTo(0,0); toast(`Repostaje apuntado: ${n(g.litros)} litros`); return;
+    }
     const j = await api("viaje",{tipo:f.tipo, matricula:f.mat, km, reposta:f.repo==="si", litros:f.repo==="si"?litros:0, confirmado:!!confirmado, rid:f.rid, conEstado:true});
     f.enviando=false;
     if(j.confirmar){ f.duda=j.confirmar; render(); return; }
@@ -1240,8 +1253,8 @@ async function enviarViaje(confirmado){
   }catch(e){ f.enviando=false; if(!vista.sesion) return; f.error=e.message||"No se ha podido apuntar. Vuelve a probar."; render(); }
 }
 function vViajeForm(){
-  const f=vista.vj, sale=f.tipo==="salida", fijo=!sale && !!(viajeAbierto()||{}).mat, v=(f.vehiculos||[]).find(x=>x.mat===f.mat);
-  const cab=`<button class="enlace" data-a="vjCancelar">‹ Volver</button><h1>${sale?"Salgo de viaje":"He vuelto"}</h1>`;
+  const f=vista.vj, sale=f.tipo==="salida", gasoil=f.tipo==="gasoil", fijo=!sale && !gasoil && !!(viajeAbierto()||{}).mat, v=(f.vehiculos||[]).find(x=>x.mat===f.mat);
+  const cab=`<button class="enlace" data-a="vjCancelar">‹ Volver</button><h1>${gasoil?"Repostar gasoil":sale?"Salgo de viaje":"He vuelto"}</h1>`;
   if(f.fallo) return `${cab}<div class="aviso mal" style="margin-top:18px">${esc(f.fallo)} <button class="enlace" data-a="viaje" data-v="${f.tipo}">Volver a probar</button></div>`;
   if(!f.vehiculos) return `${cab}<p class="espera">Cargando matrículas…</p>`;
   const op=(name,val,txt,sub)=>`<label class="opcion"><input type="radio" name="${name}" value="${esc(val)}" data-vj ${f[name.slice(3)]===val?"checked":""}><span><strong>${esc(txt)}</strong>${sub?`<span class="muted small">${esc(sub)}</span>`:""}</span></label>`;
@@ -1250,11 +1263,11 @@ function vViajeForm(){
     ${fijo?`<p class="muted small">Vehículo</p><p style="font-size:22px;font-weight:800">${esc(f.mat)}${v&&v.nombre?` <span class="muted small" style="font-weight:400">${esc(v.nombre)}</span>`:""}</p>`:`<h3>¿Qué vehículo?</h3><div class="opciones opciones-fila" role="radiogroup" aria-label="Matrícula">${f.vehiculos.map(x=>op("vj_mat",x.mat,x.mat,x.nombre)).join("")||`<p class="muted">No hay vehículos dados de alta en la app de almacén.</p>`}</div>`}
     <label class="campo" style="margin-top:20px"><span>Km actuales del vehículo</span><input type="text" inputmode="numeric" name="vj_km" value="${esc(f.km)}" data-vj autocomplete="off" maxlength="9" style="font-size:22px"></label>
     <p class="muted small" id="vjUlt" style="margin-top:6px">${v&&v.km?`Lo último apuntado: ${v.km.toLocaleString("es-ES")} km`:""}</p>
-    <h3 style="margin-top:20px">¿Has repostado?</h3><div class="opciones" style="grid-template-columns:1fr 1fr" role="radiogroup" aria-label="Has repostado">${op("vj_repo","si","Sí")}${op("vj_repo","no","No")}</div>
+    ${gasoil?"":`<h3 style="margin-top:20px">¿Has repostado?</h3><div class="opciones" style="grid-template-columns:1fr 1fr" role="radiogroup" aria-label="Has repostado">${op("vj_repo","si","Sí")}${op("vj_repo","no","No")}</div>`}
     ${f.repo==="si"?`<label class="campo" style="margin-top:14px"><span>Litros repostados</span><input type="text" inputmode="decimal" name="vj_litros" value="${esc(f.litros)}" data-vj autocomplete="off" maxlength="7" style="font-size:22px"></label><p class="muted small" style="margin-top:6px">Se restan del depósito de la empresa. No lo apuntes también en la tablet del almacén.</p>`:""}
     ${f.error?`<div class="aviso mal" style="margin-top:16px" role="alert">${esc(f.error)}</div>`:""}
     ${f.duda?`<div class="aviso info" style="margin-top:16px" role="alert">${esc(f.duda)}<br><strong>¿Está bien?</strong> Si no, corrígelo arriba.<div class="acciones" style="margin-top:10px"><button type="button" class="btn chico" data-a="vjConfirmar">Sí, está bien</button></div></div>`:""}
-    <button class="fichar ${sale?"":"salida"}" style="margin-top:20px" ${f.enviando?"disabled":""}>${f.enviando?"Guardando…":sale?"Empezar viaje":"Terminar viaje"}</button>
+    <button class="fichar ${sale||gasoil?"":"salida"}" style="margin-top:20px" ${f.enviando?"disabled":""}>${f.enviando?"Guardando…":gasoil?"Apuntar repostaje":sale?"Empezar viaje":"Terminar viaje"}</button>
   </form>`;
 }
 function vViajes(){
@@ -1270,6 +1283,8 @@ function vViajes(){
          : `<button class="fichar" data-a="viaje" data-v="salida">Salgo de viaje</button><p class="estado-fichaje muted">Ahora no estás de viaje</p>`}
     <p class="muted small">En fábrica verán tu nombre en Viajes. Las horas de salida y de vuelta cuentan para tu jornada. No se guarda dónde estás.</p>
   </section>
+  ${S.modulos.repostar && !ab ? `<section class="bloque" style="margin-top:18px"><h2>¿Repostas sin salir de viaje?</h2><p class="muted small" style="margin:6px 0 14px">Para dejar el vehículo lleno por adelantado. No cuenta como viaje ni como jornada.</p><button class="btn" data-a="repostar" style="width:100%">Repostar gasoil</button>
+    ${vista.rep?`<p style="margin-top:14px"><strong>Apuntado:</strong> ${esc(vista.rep.txt)}${Date.now()-vista.rep.t<300000?`<br><button class="enlace" data-a="repQuitar">Me he equivocado: quitar este repostaje</button>`:""}</p>`:""}</section>`:""}
   <p class="muted small" style="margin-top:14px">Púlsalo parado, nunca conduciendo. Si se te olvida, díselo a la oficina para que corrija la hora.</p>
   ${hechos.length?`<section><h2>Últimos viajes</h2><ul class="lista">${hechos.map(v=>`<li><div class="q"><strong>${esc(cuando(v.salida).replace(/^las/,"Hoy, las"))}</strong><span class="muted small">Vuelta: ${esc(cuando(v.vuelta).replace(/^las/,"hoy a las"))}</span>${det(v)?`<span class="muted small">${esc(det(v))}</span>`:""}</div></li>`).join("")}</ul></section>`:""}`;
 }
@@ -1309,6 +1324,34 @@ async function borrarVg(){
   try{ await api("viajeBorrar",{id:f.id, firma:f.firma}); vista.vg=null; toast("Viaje borrado"); await cargarViajesAdmin(); render(); window.scrollTo(0,0); }
   catch(e){ f.enviando=false; if(!vista.sesion) return; f.error=e.message||"No se ha podido borrar."; render(); }
 }
+async function guardarRg(confirmado, borrar){
+  const f=vista.vg; if(!f||f.enviando) return;
+  const km=Number(String(f.km).replace(/[.\s]/g,"")), litros=Number(String(f.litros).trim().replace(",","."));
+  f.error=!borrar && !(km>0) ? "Pon los km, solo con números." : !borrar && !(litros>0) ? "Pon los litros repostados." : ""; f.duda="";
+  if(f.error){ render(); return; }
+  f.enviando=true; render();
+  try{
+    const j=await api(borrar?"repostajeBorrar":"repostajeGuardar",{fila:f.fila, firma:f.firma, mat:f.mat, km, litros, confirmado:!!confirmado});
+    f.enviando=false;
+    if(j.confirmar){ f.duda=j.confirmar; render(); return; }
+    vista.vg=null; toast(borrar?"Repostaje borrado":j.igual?"No había nada que cambiar":"Repostaje corregido"); await cargarViajesAdmin(); render(); window.scrollTo(0,0);
+  }catch(e){ f.enviando=false; if(!vista.sesion) return; f.error=e.message||"No se ha podido guardar. Vuelve a probar."; render(); }
+}
+function vRgForm(){
+  const f=vista.vg, mats=VIA.datos.vehiculos.map(v=>v.mat); if(f.mat && !mats.includes(f.mat)) mats.unshift(f.mat);
+  return `<button class="enlace" data-a="vgCancelar">‹ Volver</button><h1>Corregir repostaje</h1>
+  <form data-f="repAdmin" novalidate class="bloque" style="margin-top:18px">
+    <p><strong>${esc(f.nombre||"Sin conductor")}</strong><br><span class="muted small">${f.fecha?`${esc(fc(f.fecha.slice(0,10)))}, ${esc(f.fecha.slice(11))}`:""}</span></p>
+    <div class="fila" style="margin-top:14px"><label class="campo"><span>Vehículo</span><select name="vg_mat" data-vg>${mats.map(m=>`<option ${m===f.mat?"selected":""}>${esc(m)}</option>`).join("")}</select></label>
+    <label class="campo"><span>Km</span><input name="vg_km" value="${esc(String(f.km||""))}" data-vg autocomplete="off" type="text" inputmode="numeric" maxlength="9"></label>
+    <label class="campo"><span>Litros repostados</span><input name="vg_litros" value="${esc(String(f.litros))}" data-vg autocomplete="off" type="text" inputmode="decimal" maxlength="7"></label></div>
+    <p class="muted small" style="margin-top:14px">El depósito del almacén se ajusta solo.</p>
+    ${f.error?`<div class="aviso mal" style="margin-top:16px" role="alert">${esc(f.error)}</div>`:""}
+    ${f.duda?`<div class="aviso info" style="margin-top:16px" role="alert">${esc(f.duda)}<br><strong>¿Está bien?</strong> Si no, corrígelo arriba.<div class="acciones" style="margin-top:10px"><button type="button" class="btn chico" data-a="rgConfirmar">Sí, está bien</button></div></div>`:""}
+    <div class="acciones" style="margin-top:18px"><button class="btn" ${f.enviando?"disabled":""}>${f.enviando?"Guardando…":"Guardar corrección"}</button><button type="button" class="enlace" data-a="vgCancelar">Cancelar</button>${f.borrar?"":`<button type="button" class="enlace rojo" data-a="vgBorrar" style="margin-left:auto">Borrar repostaje</button>`}</div>
+    ${f.borrar?`<div class="aviso mal" style="margin-top:14px">Se borra el repostaje y los litros vuelven al depósito. No se puede deshacer.<div class="acciones" style="margin-top:10px"><button type="button" class="btn chico" data-a="rgBorrarSi" ${f.enviando?"disabled":""}>Sí, borrar</button><button type="button" class="enlace" data-a="vgNoBorrar">No</button></div></div>`:""}
+  </form>`;
+}
 function vVgForm(){
   const f=vista.vg, mats=VIA.datos.vehiculos.map(v=>v.mat); if(f.mat && !mats.includes(f.mat)) mats.unshift(f.mat);
   const campo=(et,name,extra)=>`<label class="campo"><span>${et}</span><input name="vg_${name}" value="${esc(String(f[name]))}" data-vg autocomplete="off" ${extra}></label>`;
@@ -1332,8 +1375,8 @@ function vVgForm(){
 function vViajesAdmin(){
   const j=VIA&&VIA.datos, cab=`${volverInicio()}<h1>Viajes y Gasoil</h1>`;
   if(!j) return VIA&&VIA.error ? `${cab}<div class="aviso mal" style="margin-top:18px">${esc(VIA.error)} <button class="enlace" data-a="vgCargar">Volver a probar</button></div>` : `${cab}<p class="espera">Cargando viajes…</p>`;
-  if(vista.vg) return vVgForm();
-  const k=x=>x.toLocaleString("es-ES"), meses=mesesDe(j.viajes.filter(v=>v.salida).map(v=>({fecha:v.salida}))), mes=meses.includes(vista.vgMes)?vista.vgMes:S.hoy.slice(0,7), i=meses.indexOf(mes);
+  if(vista.vg) return vista.vg.rep ? vRgForm() : vVgForm();
+  const k=x=>x.toLocaleString("es-ES"), reps=j.repostajes||[], meses=mesesDe([...j.viajes.filter(v=>v.salida).map(v=>({fecha:v.salida})), ...reps.filter(x=>x.fecha).map(x=>({fecha:x.fecha}))]), mes=meses.includes(vista.vgMes)?vista.vgMes:S.hoy.slice(0,7), i=meses.indexOf(mes);
   const dia=t=>`${fc(t.slice(0,10))}, ${t.slice(11)}`;
   const linea=v=>{ const l=v.l1+v.l2, d=[v.mat, v.km1&&v.km2?`${k(v.km2-v.km1)} km`:"", l?`${n(l)} l de gasoil`:""].filter(Boolean).join(" · ");
     return `<li><div class="q"><strong>${esc(v.nombre)}</strong><span class="small">${v.salida?esc(dia(v.salida)):"sin salida"} – ${v.vuelta?esc(v.vuelta.slice(0,10)===v.salida.slice(0,10)?v.vuelta.slice(11):dia(v.vuelta)):"<em>de viaje</em>"}</span>${d?`<span class="muted small">${esc(d)}</span>`:""}${v.nota?`<span class="muted small">Corregido o apuntado por la oficina</span>`:""}</div><button class="btn sec chico" data-a="vgCorregir" data-id="${esc(v.id)}">Corregir</button></li>`; };
@@ -1342,8 +1385,8 @@ function vViajesAdmin(){
   ${VIA.error?`<div class="aviso mal" style="margin-top:14px">${esc(VIA.error)}</div>`:""}
   ${abiertos.length?`<section><h2>De viaje ahora</h2><ul class="lista">${abiertos.map(linea).join("")}</ul></section>`:""}
   <section><div class="mes"><button class="btn sec chico" data-a="vgMes" data-v="${meses[i-1]||""}" ${meses[i-1]?"":"disabled"} aria-label="Mes anterior">‹</button><h2>${nomMes(mes)}</h2><button class="btn sec chico" data-a="vgMes" data-v="${meses[i+1]||""}" ${meses[i+1]?"":"disabled"} aria-label="Mes siguiente">›</button></div>
-    <ul class="lista">${hechos.map(linea).join("")||`<li class="vacio">No hay viajes terminados este mes.</li>`}</ul></section>
-  <p class="muted small" style="margin-top:14px">Los repostajes apuntados en la tablet del almacén se corrigen en la app de almacén.</p>`;
+    <h3>Viajes terminados</h3><ul class="lista">${hechos.map(linea).join("")||`<li class="vacio">No hay viajes terminados este mes.</li>`}</ul>
+    <h3 style="margin-top:24px">Repostajes sin viaje</h3><ul class="lista">${j.almacen===false?`<li class="vacio">Ahora no se puede abrir la hoja del almacén.</li>`:reps.filter(x=>(x.fecha||S.hoy).slice(0,7)===mes).sort((a,b)=>b.fecha.localeCompare(a.fecha)).map(x=>`<li><div class="q"><strong>${esc(x.nombre||"Sin conductor")}</strong><span class="small">${x.fecha?esc(dia(x.fecha)):"sin fecha"} · ${n(x.litros)} litros</span><span class="muted small">${esc([x.mat, x.km?`${k(x.km)} km`:"", x.movil?"desde el móvil":"en la tablet o en la hoja"].filter(Boolean).join(" · "))}</span></div><button class="btn sec chico" data-a="rgCorregir" data-id="${x.fila}">Corregir</button></li>`).join("")||`<li class="vacio">No hay repostajes sin viaje este mes.</li>`}</ul></section>`;
 }
 
 function vHorarioEmp(id){
