@@ -21,7 +21,7 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-22 c';
+const VERSION_SERVIDOR = '2026-12-29 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
@@ -72,7 +72,7 @@ function despachar_(p) {
   const f = ses.rol === 'admin' ? ADMIN_[p.accion] : EMP_[p.accion];
   if (!f) throw new Error('Acción no permitida.');
   // leer no necesita esperar a nadie; solo las escrituras van de una en una
-  const soloLectura = ['estado', 'nominas', 'verNomina'].indexOf(p.accion) >= 0;
+  const soloLectura = ['estado', 'nominas', 'verNomina', 'viajesDatos'].indexOf(p.accion) >= 0;
   const lock = soloLectura ? null : LockService.getScriptLock();
   if (lock) lock.waitLock(20000);
   let r;
@@ -361,7 +361,7 @@ const EMP_ = {
     const D = leerTodo_(), id = ses.id, yo = D.empleados.find(e => e.id === id);
     if (!yo || !yo.activo) throw new Error('Este usuario ya no tiene acceso a la app.');
     const conductor = conductores_().indexOf(id) >= 0;
-    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor }, viajes: conductor ? viajesDe_(id) : [],
+    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor, gasoil: conductor }, viajes: conductor ? viajesDe_(id) : [],
       empleados: [{ id: yo.id, nombre: yo.nombre, pinCambiado: yo.pinCambiado, activo: true, horario: yo.horario }],
       registro: yo.horario ? leerRegistro_(sumar_(hoy_(), -70)).filter(r => r.emp === id) : [],
       inicial: D.inicial[id] != null ? { [id]: D.inicial[id] } : {},
@@ -436,24 +436,78 @@ const EMP_ = {
     return { hora };
   },
   /** El conductor apunta cuándo sale de viaje y cuándo vuelve. Vale la hora del servidor. */
+  /** Matrículas y últimos km, para la pantalla de salida y de vuelta. */
+  viajesDatos(ses) {
+    if (conductores_().indexOf(ses.id) < 0) throw new Error('No tienes activado el apartado de viajes.');
+    const gas = hojaAlmacen_('Gasoil');
+    return { vehiculos: vehiculos_().map(v => Object.assign(v, { km: ultimoKm_(v.mat, gas) })) };
+  },
+  /**
+   * Salida o vuelta de un viaje, con matrícula, km y, si ha repostado, los litros (se restan del depósito en la hoja del almacén).
+   * p.rid identifica el envío: si se repite (doble toque o mala cobertura) no se apunta dos veces.
+   */
   viaje(ses, p) {
     if (conductores_().indexOf(ses.id) < 0) throw new Error('No tienes activado el apartado de viajes.');
     const yo = tabla_(HOJA.emp).filas.find(f => f[0] === ses.id);
     if (!yo || String(yo[5]).trim() === 'No') throw new Error('Este usuario ya no tiene acceso a la app.');
+    const cache = CacheService.getScriptCache(), clave = p.rid ? 'vj:' + ses.id + ':' + String(p.rid).slice(0, 60) : '';
+    if (clave && cache.get(clave)) return JSON.parse(cache.get(clave));
     const ahora = new Date(), hora = Utilities.formatDate(ahora, zona_(), 'HH:mm'), h = hojaViajes_();
     const abierto = tabla_(HOJA.via).filas.filter(f => f[2] === ses.id && String(f[5]).trim() === '').pop();
-    if (p.tipo === 'vuelta') {
+    if (p.tipo === 'quitar') {
       if (!abierto) throw new Error('No tienes ningún viaje abierto.');
-      // pulsado sin querer: si no han pasado 2 minutos, el viaje se borra
-      if (esFecha_(abierto[4]) && ahora.getTime() - abierto[4].getTime() < 120000) { h.deleteRow(abierto.fila); return { hora, borrado: true }; }
-      h.getRange(abierto.fila, 6).setValue(ahora);
-      return { hora };
+      if (!esFecha_(abierto[4]) || ahora.getTime() - abierto[4].getTime() > MIN_QUITAR_VIAJE * 60000) throw new Error('Ya han pasado más de ' + MIN_QUITAR_VIAJE + ' minutos. Pide a la oficina que lo corrija.');
+      if (Number(abierto[9]) > 0) quitarRepostaje_(marcaViaje_(abierto[0], 'salida'));
+      h.deleteRow(abierto.fila);
+      return { hora, borrado: true };
     }
-    if (p.tipo !== 'salida') throw new Error('Acción no válida.');
-    if (abierto) throw new Error('Ya tienes un viaje abierto. Pulsa «He vuelto».');
-    h.appendRow([nuevoId_('J'), Number(hoy_().slice(0, 4)), ses.id, yo[1], ahora, '', ahora]);
+    if (p.tipo !== 'salida' && p.tipo !== 'vuelta') throw new Error('Acción no válida.');
+    const salida = p.tipo === 'salida';
+    if (salida && abierto) throw new Error('Ya tienes un viaje abierto. Pulsa «He vuelto».');
+    if (!salida && !abierto) throw new Error('No tienes ningún viaje abierto.');
+    if (p.km == null) throw new Error('La app de tu móvil está sin actualizar. Ciérrala del todo y vuelve a abrirla.');
+
+    const v = vehiculos_().find(x => claveMat_(x.mat) === claveMat_(p.matricula));
+    if (!v) throw new Error('Elige la matrícula del vehículo.');
+    const km = Number(p.km), litros = p.reposta ? Number(p.litros) : 0;
+    if (!(km > 0 && km < 3000000) || Math.floor(km) !== km) throw new Error('Pon los km del vehículo, sin decimales.');
+    if (p.reposta && !(litros > 0 && litros <= MAX_LITROS)) throw new Error('Pon los litros repostados (hasta ' + MAX_LITROS + ').');
+    const gas = hojaAlmacen_('Gasoil');
+    if (!p.confirmado) {
+      const dudas = [], ult = ultimoKm_(v.mat, gas);
+      if (ult && km < ult) dudas.push('Has puesto ' + miles_(km) + ' km y lo último apuntado de ' + v.mat + ' son ' + miles_(ult) + ' km.');
+      if (ult && km > ult + 5000) dudas.push('Son ' + miles_(km - ult) + ' km más que la última vez (' + miles_(ult) + ').');
+      if (litros > 200) dudas.push('Has puesto ' + num_(litros) + ' litros.');
+      if (litros && repostajeRepetido_(gas, v.mat, litros, ahora)) dudas.push('Hoy ya hay apuntados ' + num_(litros) + ' litros de ' + v.mat + '. Si es el mismo repostaje, pon que no has repostado.');
+      if (dudas.length) return { confirmar: dudas.join(' ') };
+    }
+
+    let id, previo = null;
+    if (salida) {
+      id = nuevoId_('J');
+      h.appendRow([id, Number(hoy_().slice(0, 4)), ses.id, yo[1], ahora, '', ahora, v.mat, km, litros || '', '', '']);
+    } else {
+      id = abierto[0];
+      previo = [abierto[5], abierto[7] || '', abierto[10] || '', abierto[11] || ''];
+      h.getRange(abierto.fila, 6).setValue(ahora);
+      if (!previo[1]) h.getRange(abierto.fila, 8).setValue(v.mat);
+      h.getRange(abierto.fila, 11, 1, 2).setValues([[km, litros || '']]);
+    }
+    if (litros) {
+      try { apuntarRepostaje_(gas, { fecha: ahora, conductor: yo[1], mat: v.mat, km, litros, marca: marcaViaje_(id, p.tipo) }); }
+      catch (e) {
+        // sin el repostaje no se deja el viaje a medias: se deshace y el conductor lo vuelve a intentar
+        const f = tabla_(HOJA.via).filas.find(x => x[0] === id);
+        if (f && salida) h.deleteRow(f.fila);
+        else if (f) { h.getRange(f.fila, 6).setValue(previo[0]); h.getRange(f.fila, 8).setValue(previo[1]); h.getRange(f.fila, 11, 1, 2).setValues([[previo[2], previo[3]]]); }
+        console.warn('Repostaje: ' + e.message);
+        throw new Error('No se ha podido apuntar el gasoil y no se ha guardado nada. Vuelve a probar.');
+      }
+    }
     // La jornada (registro horario) la pasa el Panel de producción a partir de este viaje
-    return { hora };
+    const res = { hora, litros };
+    if (clave) cache.put(clave, JSON.stringify(res), 21600);
+    return res;
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
   nominas(ses) {
@@ -869,12 +923,65 @@ function hojaViajes_() {
     h.getRange('E2:G').setNumberFormat('dd/mm/yyyy hh:mm');
     h.setFrozenRows(1);
   }
+  // columnas de Viajes y Gasoil, siempre al final: el Panel de producción usa las siete primeras
+  if (String(h.getRange(1, 8).getValue() || '') !== 'Matrícula') h.getRange(1, 8, 1, 5).setValues([['Matrícula', 'Km salida', 'Litros repostados al salir', 'Km vuelta', 'Litros repostados al volver']]).setFontWeight('bold');
   return h;
+}
+/* ----- Gasoil: mismo depósito que la app de almacén (hoja «Stock Almacén Materiales», pestañas Gasoil y Vehículos) ----- */
+const HOJA_ALMACEN = '1yUSVJzf4wQvhM6X1JUsMBSICoU66BlCqzsJ1wpQFgRY';
+const MAX_LITROS = 600, MIN_QUITAR_VIAJE = 5;
+function hojaAlmacen_(nombre) {
+  let h = null;
+  try { h = SpreadsheetApp.openById(HOJA_ALMACEN).getSheetByName(nombre); } catch (e) { console.warn('Almacén: ' + e.message); }
+  if (!h) throw new Error('No se puede abrir la hoja del almacén. Vuelve a probar en un momento.');
+  return h;
+}
+const miles_ = x => String(x).replace(/\B(?=(\d{3})+$)/g, '.');
+const claveMat_ = m => String(m || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const marcaViaje_ = (id, tipo) => 'App RRHH · viaje ' + id + ' · ' + tipo;
+function vehiculos_() {
+  const h = hojaAlmacen_('Vehículos'), n = h.getLastRow() - 1;
+  return n < 1 ? [] : h.getRange(2, 1, n, 2).getValues().filter(f => String(f[0]).trim()).map(f => ({ mat: String(f[0]).trim(), nombre: String(f[1] || '').trim() }));
+}
+/** Filas de Gasoil: las columnas G y H llevan fórmulas hasta abajo, así que solo valen las que tienen Tipo. */
+function filasGasoil_(gas) {
+  const n = gas.getLastRow() - 1;
+  return n < 1 ? [] : gas.getRange(2, 1, n, 9).getValues().map((f, i) => { f.fila = i + 2; return f; }).filter(f => String(f[1]).trim());
+}
+function ultimoKm_(mat, gas) {
+  const k = claveMat_(mat); let m = 0;
+  filasGasoil_(gas).forEach(f => { if (claveMat_(f[3]) === k) m = Math.max(m, Number(f[4]) || 0); });
+  if (SpreadsheetApp.getActive().getSheetByName(HOJA.via)) tabla_(HOJA.via).filas.forEach(f => { if (claveMat_(f[7]) === k) m = Math.max(m, Number(f[8]) || 0, Number(f[10]) || 0); });
+  return m;
+}
+function repostajeRepetido_(gas, mat, litros, dia) {
+  const d = fecha_(dia);
+  return filasGasoil_(gas).some(f => f[1] === 'Repostaje' && claveMat_(f[3]) === claveMat_(mat) && Number(f[5]) === litros && fecha_(f[0]) === d);
+}
+function litrosDeposito_(gas) {
+  return filasGasoil_(gas).reduce((t, f) => t + (f[1] === 'Entrada depósito' ? 1 : f[1] === 'Repostaje' ? -1 : 0) * (Number(f[5]) || 0), 0);
+}
+function apuntarRepostaje_(gas, r) {
+  const filas = filasGasoil_(gas);
+  if (filas.some(f => f[8] === r.marca)) return;
+  const fila = filas.reduce((m, f) => Math.max(m, f.fila), 1) + 1;
+  gas.getRange(fila, 1, 1, 6).setValues([[r.fecha, 'Repostaje', r.conductor, r.mat, r.km, r.litros]]);
+  gas.getRange(fila, 9).setValue(r.marca);
+  SpreadsheetApp.flush();
+  // aviso al móvil del administrador al bajar del límite (una vez, justo al cruzarlo)
+  const aviso = Number(gas.getRange(2, 12).getValue()) || 250, quedan = litrosDeposito_(gas);
+  if (quedan <= aviso && quedan + r.litros > aviso) avisar_('admin', 'Pedir gasoil', 'En el depósito quedan ' + num_(Math.round(quedan * 10) / 10) + ' litros.');
+}
+function quitarRepostaje_(marca) {
+  const gas = hojaAlmacen_('Gasoil'), f = filasGasoil_(gas).find(x => x[8] === marca);
+  if (!f) return;
+  gas.getRange(f.fila, 1, 1, 6).setValues([['', '', '', '', '', '']]);
+  gas.getRange(f.fila, 9).setValue('');
 }
 function momento_(v) { return esFecha_(v) ? Utilities.formatDate(v, zona_(), "yyyy-MM-dd HH:mm") : String(v || '').trim(); }
 function viajesDe_(id) {
   if (!SpreadsheetApp.getActive().getSheetByName(HOJA.via)) return [];
-  return tabla_(HOJA.via).filas.filter(f => f[2] === id).map(f => ({ id: String(f[0]), salida: momento_(f[4]), vuelta: momento_(f[5]) })).slice(-15);
+  return tabla_(HOJA.via).filas.filter(f => f[2] === id).map(f => ({ id: String(f[0]), salida: momento_(f[4]), vuelta: momento_(f[5]), mat: String(f[7] || ''), km1: Number(f[8]) || 0, l1: Number(f[9]) || 0, km2: Number(f[10]) || 0, l2: Number(f[11]) || 0 })).slice(-15);
 }
 function leerRegistro_(desde) {
   hojaRegistro_();
