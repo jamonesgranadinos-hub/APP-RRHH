@@ -21,11 +21,11 @@ const CFG = {
 const FIREBASE_PROYECTO = 'rrhh-jamones-granadinos';
 
 // Versión de este código. La hoja se actualiza sola cuando en GitHub hay una versión distinta.
-const VERSION_SERVIDOR = '2026-12-29 c';
+const VERSION_SERVIDOR = '2027-01-02 a';
 const REPO_RAW = 'https://raw.githubusercontent.com/jamonesgranadinos-hub/app-rrhh/main/servidor/';
 
 const inv = o => Object.fromEntries(Object.entries(o).map(([k, v]) => [v, k]));
-const HOJA = { emp: 'Empleados', vac: 'Vacaciones', aus: 'Ausencias y bajas', ext: 'Días extra', fest: 'Festivos', reg: 'Registro horario', snom: 'Peticiones de nóminas', via: 'Viajes' };
+const HOJA = { emp: 'Empleados', vac: 'Vacaciones', aus: 'Ausencias y bajas', ext: 'Días extra', fest: 'Festivos', reg: 'Registro horario', snom: 'Peticiones de nóminas', via: 'Viajes', not: 'Notificaciones', nen: 'Notificaciones enviadas', nbo: 'Notificaciones borradores' };
 
 // Nóminas: carpeta RRHH › Nóminas del Drive (con subcarpetas por año y por mes).
 // Cada PDF se llama "2026-10 Nómina - Apellidos Nombre.pdf" y se empareja con el empleado que tenga exactamente esos nombres.
@@ -72,11 +72,11 @@ function despachar_(p) {
   const f = ses.rol === 'admin' ? ADMIN_[p.accion] : EMP_[p.accion];
   if (!f) throw new Error('Acción no permitida.');
   // leer no necesita esperar a nadie; solo las escrituras van de una en una
-  const soloLectura = ['estado', 'nominas', 'verNomina', 'viajesDatos', 'viajesAdmin'].indexOf(p.accion) >= 0;
+  const soloLectura = ['estado', 'nominas', 'verNomina', 'viajesDatos', 'viajesAdmin', 'notificaciones', 'notifPdfs'].indexOf(p.accion) >= 0;
   const lock = soloLectura ? null : LockService.getScriptLock();
   if (lock) lock.waitLock(20000);
   let r;
-  COLA_AVISOS_ = [];
+  COLA_AVISOS_ = []; COLA_PDF_ = [];
   try {
     r = f(ses, p) || {};
     if (!soloLectura) SpreadsheetApp.flush();
@@ -86,6 +86,7 @@ function despachar_(p) {
   // devuelve ya los datos actualizados para que la app no tenga que pedirlos otra vez
   if (p.conEstado && !soloLectura) r.datos = Object.assign({ ok: true }, (ses.rol === 'admin' ? ADMIN_ : EMP_).estado(ses, {}));
   enviarCola_();
+  if (COLA_PDF_.length) { try { guardarPdfs_(COLA_PDF_, 5); } catch (e) { console.warn('PDF: ' + e.message); } }   // si falla, se reintenta cada hora
   return Object.assign({ ok: true }, r);
 }
 
@@ -361,7 +362,7 @@ const EMP_ = {
     const D = leerTodo_(), id = ses.id, yo = D.empleados.find(e => e.id === id);
     if (!yo || !yo.activo) throw new Error('Este usuario ya no tiene acceso a la app.');
     const conductor = conductores_().indexOf(id) >= 0;
-    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor, gasoil: conductor, repostar: conductor }, viajes: conductor ? viajesDe_(id) : [],
+    return { hoy: hoy_(), cfg: CFG, festivos: D.festivos, modulos: { nominas: nominasListas_(), viajes: conductor, gasoil: conductor, repostar: conductor }, viajes: conductor ? viajesDe_(id) : [], notis: notificacionesDe_(id),
       empleados: [{ id: yo.id, nombre: yo.nombre, pinCambiado: yo.pinCambiado, activo: true, horario: yo.horario }],
       registro: yo.horario ? leerRegistro_(sumar_(hoy_(), -70)).filter(r => r.emp === id) : [],
       inicial: D.inicial[id] != null ? { [id]: D.inicial[id] } : {},
@@ -507,6 +508,29 @@ const EMP_ = {
     return res;
   },
   /** Solo las nóminas de quien ha entrado: nunca se manda nada de otro empleado. */
+  /** El trabajador ha abierto una notificación. */
+  notifLeer(ses, p) {
+    const e = envio_(p.id, ses.id);
+    if (!e.f[5]) e.hoja.getRange(e.f.fila, 6).setValue(new Date());
+  },
+  /** Firma «recibido y leído» con su PIN. Se guarda la huella del texto que ha visto. */
+  notifFirmar(ses, p) {
+    const e = envio_(p.id, ses.id), a = e.aviso;
+    if (e.f[6]) return {};
+    if (!a.firma) throw new Error('Esta notificación no hay que firmarla.');
+    if (a.retirada) throw new Error('La oficina ha retirado esta notificación.');
+    if (huella_(a.titulo, a.texto) !== a.huella || p.huella !== a.huella) throw new Error('El texto no coincide con el que se envió. Cierra la app, ábrela otra vez y, si sigue igual, avisa a la oficina.');
+    const cache = CacheService.getScriptCache(), clave = 'f:' + ses.id, fallos = Number(cache.get(clave) || 0);
+    if (fallos >= CFG.INTENTOS) throw new Error('Demasiados intentos. Espera 15 minutos y vuelve a probar.');
+    const yo = tabla_(HOJA.emp).filas.find(f => f[0] === ses.id);
+    if (!yo || String(yo[5]).trim() === 'No') throw new Error('Este usuario ya no tiene acceso a la app.');
+    if (String(yo[4]).trim() !== 'Sí') throw new Error('Primero tienes que elegir tu propio PIN.');
+    if (!pinOk_(yo[3], String(p.pin || ''))) { cache.put(clave, String(fallos + 1), 900); throw new Error('El PIN no es correcto.'); }
+    cache.remove(clave);
+    const ahora = new Date();
+    e.hoja.getRange(e.f.fila, 6, 1, 4).setValues([[e.f[5] || ahora, ahora, DECLARACION, a.huella]]);
+    COLA_PDF_.push(String(e.f[0]));
+  },
   /** Repostaje sin viaje (por adelantado). p.quitar deshace el que se acaba de apuntar. */
   repostar(ses, p) {
     if (conductores_().indexOf(ses.id) < 0) throw new Error('No tienes activado el apartado de viajes.');
@@ -575,8 +599,54 @@ const ADMIN_ = {
   estado() {
     const D = leerTodo_();
     return Object.assign({ hoy: hoy_(), cfg: CFG, registro: leerRegistro_(sumar_(hoy_(), -400)),
-      modulos: { nominas: nominasListas_(), viajesAdmin: true }, nomPend: peticionesNominas_().filter(x => x.estado === 'pendiente').length }, D);
+      modulos: { nominas: nominasListas_(), viajesAdmin: true, notis: true }, nomPend: peticionesNominas_().filter(x => x.estado === 'pendiente').length }, D);
   },
+  /** Notificaciones enviadas y quién las ha leído o firmado. */
+  notificaciones() {
+    const env = enviadas_(), emp = hoja_(HOJA.emp).getDataRange().getValues(), c = emp[0].map(x => String(x).trim()).indexOf('Producción');
+    const todo = PropertiesService.getScriptProperties().getProperties(), con = {};
+    Object.keys(todo).forEach(k => { if (k.indexOf('d:') === 0) try { con[JSON.parse(todo[k]).quien] = 1; } catch (e) {} });
+    return { lista: avisos_().map(a => Object.assign(a, { envios: env.filter(f => f[1] === a.id).map(f => ({ emp: f[3], nombre: f[4], leida: momento_(f[5]), firmada: momento_(f[6]), pdf: String(f[10] || '') })) })).reverse(),
+      produccion: c < 0 ? [] : emp.slice(1).filter(f => /^s[ií]$/i.test(String(f[c]).trim())).map(f => f[0]), conAvisos: Object.keys(con), borradores: borradores_() };
+  },
+  notifEnviar(ses, p) {
+    const cache = CacheService.getScriptCache(), clave = p.rid ? 'nt:' + String(p.rid).slice(0, 60) : '';
+    if (clave && cache.get(clave)) return JSON.parse(cache.get(clave));
+    const titulo = String(p.titulo || '').trim(), texto = String(p.texto || '').replace(/\r/g, '').trim();
+    if (!titulo || titulo.length > 100) throw new Error('Pon un título de hasta 100 letras.');
+    if (!texto) throw new Error('Escribe el texto de la notificación.');
+    if (/\[COMPLETAR/i.test(titulo + texto)) throw new Error('Al texto le falta algún dato: busca donde pone [COMPLETAR].');
+    if (texto.length > 15000) throw new Error('El texto es demasiado largo (máximo 15.000 letras).');
+    const ids = {}; (Array.isArray(p.emps) ? p.emps : []).forEach(x => { ids[String(x)] = 1; });
+    const gente = tabla_(HOJA.emp).filas.filter(f => ids[f[0]]);
+    if (!gente.length) throw new Error('Elige a quién se la envías.');
+    if (gente.length !== Object.keys(ids).length || gente.some(f => String(f[5]).trim() === 'No')) throw new Error('Alguna de las personas ya no está en plantilla. Cierra y vuelve a abrir la app.');
+    const id = nuevoId_('N'), ahora = new Date(), huella = huella_(titulo, texto), h = hojaNotif_(), he = hojaEnviadas_();
+    // primero los destinatarios y al final la notificación: si algo falla a medias, no le aparece a nadie
+    he.getRange(he.getLastRow() + 1, 1, gente.length, 11).setValues(gente.map(f => [nuevoId_('E'), id, "'" + titulo, f[0], f[1], '', '', '', '', '', '']));
+    h.appendRow([id, ahora, "'" + titulo, "'" + texto, p.firma ? 'Sí' : 'No', huella, '']);
+    gente.forEach(f => avisar_(f[0], p.firma ? 'Tienes algo por firmar' : 'Notificación de la empresa', titulo));
+    const res = { id, personas: gente.length };
+    if (clave) cache.put(clave, JSON.stringify(res), 21600);
+    return res;
+  },
+  /** Guarda en Drive los PDF firmados que falten (de ocho en ocho, para no agotar el tiempo). */
+  notifPdfs(ses, p) { return guardarPdfs_(null, 8); },
+  notifRecordar(ses, p) {
+    const a = avisos_().find(x => x.id === p.id);
+    if (!a || a.retirada) throw new Error('Esa notificación ya no está activa.');
+    const cache = CacheService.getScriptCache();
+    if (cache.get('nr:' + a.id)) throw new Error('Acabas de mandar un recordatorio. Espera 10 minutos.');
+    const activos = tabla_(HOJA.emp).filas.filter(f => String(f[5]).trim() !== 'No').map(f => f[0]);
+    const faltan = enviadas_().filter(f => f[1] === a.id && !f[a.firma ? 6 : 5] && activos.indexOf(f[3]) >= 0);
+    if (!faltan.length) throw new Error('No falta nadie.');
+    const h = hojaEnviadas_(), ahora = new Date();
+    faltan.forEach(f => { h.getRange(f.fila, 10).setValue(ahora); avisar_(f[3], a.firma ? 'Te falta una firma' : 'Te falta leer una notificación', a.titulo); });
+    cache.put('nr:' + a.id, '1', 600);
+    return { personas: faltan.length };
+  },
+  /** Deja de verla quien no la haya firmado. No se borra nada. */
+  notifRetirar(ses, p) { const r = buscar_(HOJA.not, p.id); if (!r.f[6]) r.hoja.getRange(r.f.fila, 7).setValue(new Date()); },
   registroAcceso(ses, p) { const r = buscar_(HOJA.emp, p.emp); r.hoja.getRange(r.f.fila, 10).setValue(p.si ? 'Sí' : 'No'); },
   registroGuardar(ses, p) {
     const fecha = fechaValida_(p.fecha), entrada = horaValida_(p.entrada), salida = p.salida ? horaValida_(p.salida) : '';
@@ -1022,6 +1092,102 @@ function horas_(entrada, salida, fecha) {
   }
   return Math.round(m / 60 * 100) / 100;
 }
+/* ================= Notificaciones a los trabajadores =================
+   «Notificaciones»: una fila por texto enviado. «Notificaciones enviadas»: una fila por persona, con la hora de lectura y de firma. */
+const DECLARACION = 'He recibido y leído esta información';
+function crearHoja_(nombre, cab, fechas) {
+  const ss = SpreadsheetApp.getActive();
+  let h = ss.getSheetByName(nombre);
+  if (!h) {
+    h = ss.insertSheet(nombre);
+    h.getRange(1, 1, 1, cab.length).setValues([cab]).setFontWeight('bold');
+    fechas.forEach(r => h.getRange(r).setNumberFormat('dd/mm/yyyy hh:mm'));
+    h.setFrozenRows(1);
+  }
+  return h;
+}
+function hojaNotif_() { return crearHoja_(HOJA.not, ['ID', 'Enviada', 'Título', 'Texto', 'Hay que firmar', 'Huella del texto', 'Retirada'], ['B2:B', 'G2:G']); }
+function hojaEnviadas_() { return crearHoja_(HOJA.nen, ['ID', 'ID notificación', 'Título', 'ID empleado', 'Empleado', 'Leída', 'Firmada', 'Qué ha firmado', 'Huella del texto firmado', 'Último recordatorio', 'PDF en Drive'], ['F2:G', 'J2:J']); }
+function huella_(titulo, texto) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, titulo + '\n' + texto, Utilities.Charset.UTF_8));
+}
+function avisos_() {
+  if (!SpreadsheetApp.getActive().getSheetByName(HOJA.not)) return [];
+  return tabla_(HOJA.not).filas.map(f => ({ id: String(f[0]), enviada: momento_(f[1]), titulo: String(f[2]), texto: String(f[3]), firma: String(f[4]).trim() === 'Sí', huella: String(f[5]), retirada: momento_(f[6]) }));
+}
+function enviadas_() { return SpreadsheetApp.getActive().getSheetByName(HOJA.nen) ? tabla_(HOJA.nen).filas : []; }
+/** Textos preparados en la pestaña «Notificaciones borradores» (Título, Texto). Es opcional. */
+function borradores_() {
+  const h = SpreadsheetApp.getActive().getSheetByName(HOJA.nbo); if (!h || h.getLastRow() < 2) return [];
+  return h.getRange(2, 1, h.getLastRow() - 1, 2).getValues().map(f => ({ titulo: String(f[0]).trim(), texto: String(f[1]).trim() })).filter(b => b.titulo && b.texto);
+}
+/* ----- PDF firmado de cada trabajador -----
+   Permiso drive.file: el código solo puede escribir en los archivos y carpetas que crea él mismo; no puede cambiar nada más del Drive. */
+const CARPETA_RRHH = '1t_1ANr2XDl-jb4cjRIwp7CZ6t3JkwQVA', NOMBRE_CARPETA_FIRMAS = 'Notificaciones firmadas';
+let COLA_PDF_ = [];
+function drive_(url, opciones) {
+  const resp = UrlFetchApp.fetch('https://www.googleapis.com/' + url, Object.assign({ muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + ScriptApp.getOAuthToken() } }, opciones));
+  const c = resp.getResponseCode(); let j = {}; try { j = JSON.parse(resp.getContentText()); } catch (e) {}
+  if (c >= 300) { const e = new Error('Drive ' + c + ': ' + ((j.error && j.error.message) || 'sin respuesta')); e.codigo = c; throw e; }
+  return j;
+}
+function carpetaFirmas_() {
+  const pr = PropertiesService.getScriptProperties(), id = pr.getProperty('CARPETA_FIRMAS');
+  if (id) { try { if (!drive_('drive/v3/files/' + id + '?fields=id,trashed', { method: 'get' }).trashed) return id; } catch (e) { if (e.codigo !== 404) throw e; } }
+  const crear = padres => drive_('drive/v3/files?fields=id', { method: 'post', contentType: 'application/json', payload: JSON.stringify(Object.assign({ name: NOMBRE_CARPETA_FIRMAS, mimeType: 'application/vnd.google-apps.folder' }, padres)) }).id;
+  let nueva;
+  try { nueva = crear({ parents: [CARPETA_RRHH] }); }
+  catch (e) { if (e.codigo !== 403 && e.codigo !== 404) throw e; nueva = crear({}); }   // si no deja dentro de RRHH, queda en Mi unidad y se puede mover a mano
+  pr.setProperty('CARPETA_FIRMAS', nueva);
+  return nueva;
+}
+function html_(t) { return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'); }
+function pdfFirma_(a, f) {
+  const cuando = Utilities.formatDate(f[6], zona_(), 'dd/MM/yyyy HH:mm');
+  const html = '<html><head><meta charset="utf-8"><style>body{font-family:Arial,sans-serif;font-size:11pt;line-height:1.45;margin:36pt}h1{font-size:16pt}.f{border:1pt solid #333;padding:12pt;margin-top:24pt;page-break-inside:avoid}.p{font-size:8pt;color:#555}</style></head><body>' +
+    '<h1>' + html_(a.titulo) + '</h1>' + a.texto.split('\n').map(l => l.trim() ? '<p style="margin:0 0 6pt">' + html_(l) + '</p>' : '<p style="margin:0 0 6pt">&nbsp;</p>').join('') +
+    '<div class="f"><p><b>' + html_(f[7]) + '.</b></p><p>Nombre: <b>' + html_(f[4]) + '</b><br>Firmado el ' + cuando + ' (hora peninsular), con su usuario y su PIN personal, en la app RRHH de Jamones Granadinos.</p>' +
+    '<p class="p">Enviado el ' + a.enviada.slice(8, 10) + '/' + a.enviada.slice(5, 7) + '/' + a.enviada.slice(0, 4) + ' ' + a.enviada.slice(11) + ' · Referencia ' + html_(a.id) + ' / ' + html_(f[0]) + '<br>Huella del texto (SHA-256): ' + html_(f[8]) + '</p></div></body></html>';
+  return Utilities.newBlob(html, 'text/html', 'firma.html').getAs('application/pdf').getBytes();
+}
+/** Crea los PDF que falten. «ids»: solo esas firmas; null: todas. */
+function guardarPdfs_(ids, max) {
+  const faltan = enviadas_().filter(f => f[6] && !f[10] && (!ids || ids.indexOf(String(f[0])) >= 0));
+  if (!faltan.length) return { guardados: 0, quedan: 0 };
+  const cache = CacheService.getScriptCache(), av = avisos_(), carpeta = carpetaFirmas_(); let n = 0;
+  faltan.slice(0, max).forEach(f => {
+    const clave = 'pdf:' + f[0]; if (cache.get(clave)) return;   // otro proceso lo está haciendo
+    cache.put(clave, '1', 180);
+    try {
+      const a = av.find(x => x.id === f[1]);
+      if (!a || huella_(a.titulo, a.texto) !== f[8]) throw new Error('el texto ya no coincide con el firmado (' + f[0] + ')');
+      const nombre = (Utilities.formatDate(f[6], zona_(), 'yyyy-MM-dd') + ' - ' + f[4] + ' - ' + a.titulo).replace(/[\\/:*?"<>|]/g, ' ').slice(0, 150) + '.pdf';
+      const q = encodeURIComponent("'" + carpeta + "' in parents and trashed=false and appProperties has { key='firma' and value='" + f[0] + "' }");
+      let url = ((drive_('drive/v3/files?fields=files(webViewLink)&q=' + q, { method: 'get' }).files || [])[0] || {}).webViewLink;   // por si se creó y no llegó a apuntarse
+      if (!url) {
+        const lim = 'x' + Utilities.getUuid();
+        const cuerpo = '--' + lim + '\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n' + JSON.stringify({ name: nombre, parents: [carpeta], appProperties: { firma: String(f[0]) } }) +
+          '\r\n--' + lim + '\r\nContent-Type: application/pdf\r\nContent-Transfer-Encoding: base64\r\n\r\n' + Utilities.base64Encode(pdfFirma_(a, f)) + '\r\n--' + lim + '--';
+        url = drive_('upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink', { method: 'post', contentType: 'multipart/related; boundary=' + lim, payload: cuerpo }).webViewLink;
+      }
+      const e = buscar_(HOJA.nen, f[0]); e.hoja.getRange(e.f.fila, 11).setValue(url); n++;
+    } catch (e) { cache.remove(clave); console.warn('PDF no guardado: ' + e.message); }
+  });
+  return { guardados: n, quedan: faltan.length - n };
+}
+/** Las de una persona: las firmadas siempre; las demás, mientras la oficina no las retire. */
+function notificacionesDe_(id) {
+  const mias = enviadas_().filter(f => f[3] === id); if (!mias.length) return [];
+  const av = avisos_();
+  return mias.map(f => { const a = av.find(x => x.id === f[1]); return a && (f[6] || !a.retirada) ? Object.assign({}, a, { leida: momento_(f[5]), firmada: momento_(f[6]) }) : null; }).filter(Boolean).reverse();
+}
+/** Comprueba que esa notificación es de esa persona. */
+function envio_(idAviso, idEmp) {
+  const aviso = avisos_().find(a => a.id === String(idAviso)), f = aviso && enviadas_().find(x => x[1] === aviso.id && x[3] === idEmp);
+  if (!f) throw new Error('No encuentro esa notificación.');
+  return { aviso, f, hoja: hojaEnviadas_() };
+}
+
 /* ================= Viajes de los conductores =================
    Solo para quien tiene «Sí» en la columna «Conductor» de Empleados. El Panel de producción lee esta pestaña. */
 function conductores_() {
@@ -1291,6 +1457,7 @@ function descargar_(archivo) {
 /** Cada hora: si en GitHub hay otra versión, la instala sin hacer nada a mano. */
 function comprobarActualizacion() {
   try { avisarNominasNuevas_(); } catch (e) { console.warn('Nóminas: ' + e.message); }
+  try { guardarPdfs_(null, 20); } catch (e) { console.warn('PDF firmados: ' + e.message); }
   let codigo;
   try { codigo = descargar_('Codigo.gs'); } catch (e) { console.warn(e.message); return; }
   const m = codigo.match(/const VERSION_SERVIDOR = '([^']+)'/);
@@ -1359,6 +1526,7 @@ function autorizar() {
   if (pr.getProperty('PUBLICAR_PENDIENTE')) {
     try { publicarVersion_(); pr.deleteProperty('PUBLICAR_PENDIENTE'); console.log('Versión nueva publicada.'); } catch (e) { console.warn('No se ha podido publicar: ' + e.message); }
   }
+  try { carpetaFirmas_(); console.log('Carpeta de notificaciones firmadas: lista.'); } catch (e) { console.warn('No puedo crear la carpeta de notificaciones firmadas: ' + e.message); }
   console.log('Permisos correctos.');
 }
 

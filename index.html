@@ -257,7 +257,7 @@ input:disabled{background:#EDEEF4;color:var(--pizarra)}
   <div id="sesion"></div>
 </div></header>
 <main id="app"></main>
-<p class="version">Versión 2026-12-29 c</p>
+<p class="version">Versión 2027-01-02 a</p>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
 <div class="visor" id="visor" hidden role="dialog" aria-modal="true" aria-labelledby="visorTitulo">
   <div class="visor-barra"><strong id="visorTitulo">Nómina</strong>
@@ -855,7 +855,7 @@ function aplicarEstado(j, desdeCopia){
   ANIO_INICIO = c.ANIO_INICIO ?? ANIO_INICIO; DIAS_ANUALES = c.DIAS_ANUALES ?? DIAS_ANUALES; DIAS_FIJOS = c.DIAS_FIJOS ?? DIAS_FIJOS; PIN_PROV = c.PIN_PROV ?? PIN_PROV; MAX_ADELANTO = c.MAX_ADELANTO ?? MAX_ADELANTO;
   const titulo = t => String(t||"").toLowerCase().replace(/(^|[\s-])(\p{L})/gu,(m,a,l)=>a+l.toUpperCase());
   (j.empleados||[]).forEach(e=>{ e.nombre = titulo(e.nombre); });
-  S = {hoy:j.hoy, festivos:j.festivos||[], empleados:j.empleados||[], inicial:j.inicial||{}, vac:j.vac||[], aus:j.aus||[], extras:j.extras||[], registro:j.registro||[], viajes:j.viajes||[], modulos:j.modulos||{}, nomPend:j.nomPend||0};
+  S = {hoy:j.hoy, festivos:j.festivos||[], empleados:j.empleados||[], inicial:j.inicial||{}, vac:j.vac||[], aus:j.aus||[], extras:j.extras||[], registro:j.registro||[], viajes:j.viajes||[], notis:j.notis||[], modulos:j.modulos||{}, nomPend:j.nomPend||0};
   const ultimo = Math.max(+S.hoy.slice(0,4)+1, ANIO_INICIO);
   ANIOS = []; for(let a=ANIO_INICIO; a<=ultimo; a++) ANIOS.push(a);
   if(vista.sesion && vista.sesion.rol==="emp"){ vista.sesion.id = S.empleados[0]?.id; guardarSesion(); }
@@ -876,7 +876,7 @@ function refrescarPorDetras(minSegundos=0){
   if(Date.now()-ultimaCarga < minSegundos*1000) return;
   recargar(true).then(()=>{ if(!hayAlgoEscrito() && !document.body.classList.contains("cargando")) render(); }).catch(()=>{});
 }
-function cerrarSesion(){ NOM=null; VIA=null; cerrarVisor(); borrarCopia(); vista={...vista, sesion:null, emp:null, sim:{}, rechazando:null, anio:null, confirmSalida:null, cerrando:null, modulo:null, regEdit:null, vj:null, vg:null, rep:null}; S=null; guardarSesion(); if(location.hash) history.replaceState(null,"",location.pathname); render(); }
+function cerrarSesion(){ NOM=null; VIA=null; NOT=null; cerrarVisor(); borrarCopia(); vista={...vista, sesion:null, emp:null, sim:{}, rechazando:null, anio:null, confirmSalida:null, cerrando:null, modulo:null, regEdit:null, vj:null, vg:null, rep:null, nt:null, ntVer:null}; S=null; guardarSesion(); if(location.hash) history.replaceState(null,"",location.pathname); render(); }
 // Hace una acción en la hoja, vuelve a leer los datos y avisa
 async function hacer(accion, datos, mensaje, despues){
   try{
@@ -905,8 +905,10 @@ function render(){
   if(s && vista.modulo==="empleados" && !admin) vista.modulo=null;
   if(s && S && ["nominas","guardias"].includes(vista.modulo) && !admin && !moduloVisible(vista.modulo)) vista.modulo=null;
   if(s && S && !s.cambiarPin && vista.modulo==="nominas" && S.modulos.nominas && (!NOM || NOM.quien!==s.token)) queueMicrotask(()=>cargarNominas());
+  if(admin && S && vista.modulo==="notificaciones" && S.modulos.notis && (!NOT || NOT.quien!==s.token)) queueMicrotask(()=>cargarNotis());
   if(admin && S && !s.cambiarPin && vista.modulo==="viajes" && S.modulos.viajesAdmin && (!VIA || VIA.quien!==s.token)) queueMicrotask(()=>cargarViajesAdmin());
   app.innerHTML = !s ? vAcceso() : s.cambiarPin ? vCambiarPin() : !vista.modulo ? vInicio()
+    : vista.modulo==="notificaciones" && (admin ? S.modulos.notis : true) ? (admin ? vNotisAdmin() : vNotisEmp())
     : vista.modulo==="viajes" && !admin && S.modulos.viajes ? vViajes()
     : vista.modulo==="viajes" && admin && S.modulos.viajesAdmin ? vViajesAdmin()
     : vista.modulo==="horario" ? (admin ? vHorarioAdmin() : vHorarioEmp(s.id))
@@ -955,6 +957,19 @@ document.addEventListener("click", ev=>{
     case "rgCorregir": { const x=VIA.datos.repostajes.find(y=>y.fila===+id); if(x){ vista.vg={...x, rep:true, firma:[x.fecha,x.nombre,x.mat,x.km,x.litros].join("|"), litros:String(x.litros).replace(".",","), error:"", duda:"", borrar:false}; render(); window.scrollTo(0,0); } break; }
     case "rgConfirmar": guardarRg(true); break;
     case "rgBorrarSi": guardarRg(false,true); break;
+    case "ntAbrir": abrirNoti(id); break;
+    case "ntLista": vista.ntVer=null; vista.pinNt=""; vista.errNt=""; render(); window.scrollTo(0,0); break;
+    case "ntNueva": vista.nt={titulo:"", texto:"", firma:"si", quien:"todos", emps:[], rid:nuevoRid(), paso:1, error:""}; render(); window.scrollTo(0,0); break;
+    case "ntCancelar": vista.nt=null; render(); window.scrollTo(0,0); break;
+    case "ntAtras": vista.nt.paso=1; vista.nt.error=""; render(); window.scrollTo(0,0); break;
+    case "ntEnviar": enviarNoti(); break;
+    case "ntRecordar": b.disabled=true; api("notifRecordar",{id}).then(j=>toast(`Recordatorio enviado a ${j.personas} ${j.personas===1?"persona":"personas"}`)).catch(e=>toast(e.message)).finally(()=>render()); break;
+    case "ntBorrador": { const x=NOT.datos.borradores[+b.dataset.v]; if(x){ vista.nt.titulo=x.titulo; vista.nt.texto=x.texto; vista.nt.error=""; vista.nt.rid=nuevoRid(); render(); } break; }
+    case "ntPdfs": b.disabled=true; api("notifPdfs").then(j=>{ toast(j.quedan?`Guardados ${j.guardados}. Quedan ${j.quedan}${j.guardados?": pulsa otra vez":". Vuelve a probar luego"}`:"PDF guardados en Drive"); return cargarNotis(); }).catch(e=>{ toast(e.message); render(); }); break;
+    case "ntRetirar": vista.ntRetirar=id; render(); break;
+    case "ntNoRetirar": vista.ntRetirar=null; render(); break;
+    case "ntRetirarSi": b.disabled=true; api("notifRetirar",{id}).then(()=>{ vista.ntRetirar=null; toast("Notificación retirada"); return cargarNotis(); }).catch(e=>{ toast(e.message); render(); }); break;
+    case "ntCargar": NOT=null; render(); break;
     case "vgNuevo": vista.vg=nuevoVg(null); render(); window.scrollTo(0,0); break;
     case "vgCorregir": { const v=VIA.datos.viajes.find(x=>x.id===id); if(v){ vista.vg=nuevoVg(v); render(); window.scrollTo(0,0); } break; }
     case "vgCancelar": vista.vg=null; render(); cargarViajesAdmin(); break;
@@ -1032,11 +1047,21 @@ document.addEventListener("input", ev=>{
   const t=ev.target; if(!vista.vg || !t.matches("[data-vg]")) return;
   vista.vg[t.name.slice(3)]=t.value; vista.vg.duda=""; vista.vg.error=""; vista.vg.rid=nuevoRid(); document.querySelectorAll("main form [role=alert]").forEach(x=>x.remove());
 });
+document.addEventListener("input", ev=>{
+  const t=ev.target;
+  if(t.name==="nt_pin"){ vista.pinNt=t.value; return; }
+  if(!vista.nt || !t.matches("[data-nt]")) return;
+  const c=t.name.slice(3); vista.nt.error=""; vista.nt.rid=nuevoRid();
+  if(c==="emps"){ vista.nt.emps = t.checked ? [...vista.nt.emps, t.value] : vista.nt.emps.filter(x=>x!==t.value); return; }
+  vista.nt[c]=t.value; if(c==="quien"){ const y=window.scrollY; render(); window.scrollTo(0,y); }
+});
 document.addEventListener("submit", async ev=>{
   ev.preventDefault();
   const f=ev.target, d=Object.fromEntries(new FormData(f)), tipo=f.dataset.f;
   const err=(sel,t)=>{ const el=document.getElementById(sel); if(el) el.innerHTML=`<div class="aviso mal">${esc(t)}</div>`; };
   if(tipo==="viaje"){ enviarViaje(false); return; }
+  if(tipo==="notiFirma"){ firmarNoti(f.dataset.id); return; }
+  if(tipo==="notiNueva"){ revisarNoti(); return; }
   if(tipo==="repAdmin"){ guardarRg(false); return; }
   if(tipo==="viajeAdmin"){ guardarVg(false); return; }
   if(tipo==="entrar"){
@@ -1150,18 +1175,19 @@ document.addEventListener("submit", async ev=>{
 
 /* ============ Inicio y navegación ============ */
 function irA(modulo){
-  vista.modulo = modulo; vista.vj=null; vista.vg=null; vista.rep=null; VIA=null; vista.emp=null; vista.sim={}; vista.regEdit=null;
+  vista.modulo = modulo; vista.vj=null; vista.vg=null; vista.rep=null; VIA=null; NOT=null; vista.nt=null; vista.ntVer=null; vista.pinNt=""; vista.errNt=""; vista.emp=null; vista.sim={}; vista.regEdit=null;
   const h = modulo ? "#"+modulo : "";
   if(location.hash !== h) history.pushState(null, "", h || location.pathname);
   render(); window.scrollTo(0,0);
 }
-window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","empleados","horario","nominas","guardias","viajes"].includes(m) ? m : null; if(vista.sesion && S) render(); });
+window.addEventListener("popstate", ()=>{ if(visorAbierto()){ cerrarVisor(); return; } const m=location.hash.slice(1); vista.modulo = ["vacaciones","empleados","horario","nominas","guardias","viajes","notificaciones"].includes(m) ? m : null; if(vista.sesion && S) render(); });
 const volverInicio = () => `<button class="enlace volver" data-a="inicio">‹ Inicio</button>`;
 // Apartados en preparación: de momento solo los ve el administrador. Para enseñarlos a todos, poner true.
 const VISIBLE_EMPLEADOS = { nominas: true, guardias: false };
 // Nóminas: además, la hoja tiene que tenerlas activadas (función "autorizar" ejecutada); si no, nadie ve el botón salvo el administrador.
 const moduloVisible = m => !!VISIBLE_EMPLEADOS[m] && (m!=="nominas" || !!(S && S.modulos && S.modulos.nominas));
 const ICONO = {
+  notificaciones: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 34c4-4 4-8 4-14a10 10 0 0 1 20 0c0 6 0 10 4 14z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M20 40a4.5 4.5 0 0 0 8 0" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/></svg>`,
   empleados: `<svg viewBox="0 0 48 48" aria-hidden="true"><circle cx="18" cy="17" r="7" fill="none" stroke="currentColor" stroke-width="3.5"/><path d="M5 40c1-8 6-12 13-12s12 4 13 12" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round"/><circle cx="34" cy="19" r="5.5" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5"/><path d="M33 29c6 0 9.5 3.5 10.5 10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/></svg>`,
   nominas: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M12 5h17l9 9v29H12z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M29 5v9h9" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M30 25a7 7 0 1 0 0 10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round"/><path d="M18 28h10M18 32h10" stroke="var(--marca-rojo)" stroke-width="3" stroke-linecap="round"/></svg>`,
   guardias: `<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 4l16 6v12c0 10-7 18-16 22C15 40 8 32 8 22V10z" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linejoin="round"/><path d="M17 24l5 5 9-10" fill="none" stroke="var(--marca-rojo)" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>`,
@@ -1189,11 +1215,14 @@ function vInicio(){
   return `<h1>${admin ? "Administración" : `Hola, ${esc(yo.nombre.split(" ")[0])}`}</h1>
   <p class="muted">${admin ? "Elige un apartado." : "¿Qué quieres hacer?"}</p>
   ${bloqueAvisos(admin ? "Te avisaremos cuando alguien pida vacaciones o avise de una cita." : "Te avisaremos cuando te aprueben o rechacen unas vacaciones.", admin)}
+  ${!admin && porFirmar().length ? `<div class="aviso mal" style="margin-top:14px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;justify-content:space-between"><strong>${porFirmar().length===1?`Tienes que firmar: ${esc(porFirmar()[0].titulo)}`:`Tienes ${porFirmar().length} notificaciones por firmar`}</strong><button class="btn chico" data-a="modulo" data-v="notificaciones">Leer y firmar</button></div>`:""}
   <div class="modulos">
     <button class="modulo" data-a="modulo" data-v="vacaciones">${ICONO.vacaciones}<span class="mod-t">${admin?"Vacaciones y ausencias":"Vacaciones"}${pend?` <span class="globo">${pend}</span>`:""}</span><span class="mod-s">${admin ? "Solicitudes, calendario, ausencias y bajas" : `Te quedan ${n(sv.quedan)} ${sv.quedan===1?"día":"días"}`}</span></button>
     ${admin ? `<button class="modulo" data-a="modulo" data-v="empleados">${ICONO.empleados}<span class="mod-t">Empleados</span><span class="mod-s">${(()=>{ const sin=activos().filter(e=>!e.pinCambiado).length; return `${activos().length} en plantilla${sin?` · ${sin} sin entrar aún`:""}`; })()}</span></button>` : ""}
     ${puedeHorario ? `<button class="modulo" data-a="modulo" data-v="horario">${ICONO.horario}<span class="mod-t">Registro horario</span><span class="mod-s">${subHorario}</span></button>` : ""}
     ${!admin && S.modulos.viajes ? `<button class="modulo" data-a="modulo" data-v="viajes">${ICONO.viajes}<span class="mod-t">Viajes y Gasoil</span><span class="mod-s">${viajeAbierto() ? `De viaje desde ${cuando(viajeAbierto().salida)}` : "Salida, vuelta, km y repostajes"}</span></button>` : ""}
+    ${admin ? (S.modulos.notis ? `<button class="modulo" data-a="modulo" data-v="notificaciones">${ICONO.notificaciones}<span class="mod-t">Notificaciones</span><span class="mod-s">Enviar avisos y ver quién ha firmado</span></button>` : "")
+      : S.notis.length ? `<button class="modulo" data-a="modulo" data-v="notificaciones">${ICONO.notificaciones}<span class="mod-t">Notificaciones${porVer().length?` <span class="globo">${porVer().length}</span>`:""}</span><span class="mod-s">${porFirmar().length?"Tienes algo por firmar":porVer().length?"Tienes algo sin leer":"Lo que te ha enviado la empresa"}</span></button>` : ""}
     ${admin && S.modulos.viajesAdmin ? `<button class="modulo" data-a="modulo" data-v="viajes">${ICONO.viajes}<span class="mod-t">Viajes y Gasoil</span><span class="mod-s">Corregir viajes, km y repostajes</span></button>` : ""}
     ${admin || moduloVisible("nominas") ? `<button class="modulo" data-a="modulo" data-v="nominas">${ICONO.nominas}<span class="mod-t">Nóminas${admin && S.nomPend?` <span class="globo">${S.nomPend}</span>`:""}</span><span class="mod-s">${admin ? (!S.modulos.nominas ? "Falta activarlo en la hoja · solo lo ves tú" : S.nomPend ? `${S.nomPend} ${S.nomPend===1?"petición":"peticiones"} de nóminas antiguas` : "Nóminas de la plantilla") : "Tus nóminas de los últimos 12 meses"}</span></button>` : ""}
     ${admin || moduloVisible("guardias") ? `<button class="modulo" data-a="modulo" data-v="guardias">${ICONO.guardias}<span class="mod-t">Guardias</span><span class="mod-s">${admin && !moduloVisible("guardias") ? "En preparación · solo lo ves tú" : "Tus guardias de los sábados"}</span></button>` : ""}
@@ -1290,6 +1319,90 @@ function vViajes(){
     ${vista.rep?`<p style="margin-top:14px"><strong>Apuntado:</strong> ${esc(vista.rep.txt)}${Date.now()-vista.rep.t<300000?`<br><button class="enlace" data-a="repQuitar">Me he equivocado: quitar este repostaje</button>`:""}</p>`:""}</section>`:""}
   <p class="muted small" style="margin-top:14px">Púlsalo parado, nunca conduciendo. Si se te olvida, díselo a la oficina para que corrija la hora.</p>
   ${hechos.length?`<section><h2>Últimos viajes</h2><ul class="lista">${hechos.map(v=>`<li><div class="q"><strong>${esc(cuando(v.salida).replace(/^las/,"Hoy, las"))}</strong><span class="muted small">Vuelta: ${esc(cuando(v.vuelta).replace(/^las/,"hoy a las"))}</span>${det(v)?`<span class="muted small">${esc(det(v))}</span>`:""}</div></li>`).join("")}</ul></section>`:""}`;
+}
+
+/* ============ Notificaciones ============ */
+let NOT = null;
+const porFirmar = () => S.notis.filter(x=>x.firma && !x.firmada);
+const porVer = () => S.notis.filter(x=>x.firma ? !x.firmada : !x.leida);
+const cuandoL = t => `${fc(t.slice(0,10))} ${t.slice(0,4)}, ${t.slice(11)}`;
+const cuerpoNoti = x => `<div class="bloque" style="margin-top:16px;white-space:pre-line;overflow-wrap:anywhere;line-height:1.55">${esc(x.texto)}</div>`;
+function abrirNoti(id){
+  vista.ntVer=id; vista.pinNt=""; vista.errNt=""; vista.ntRetirar=null; render(); window.scrollTo(0,0);
+  const x = vista.sesion.rol==="emp" && S.notis.find(y=>y.id===id);
+  if(x && !x.leida) api("notifLeer",{id},true).then(()=>{ x.leida=S.hoy+" "+horaAhora(); }).catch(()=>{});
+}
+async function firmarNoti(id){
+  const x=S.notis.find(y=>y.id===id); if(!x || vista.firmando) return;
+  if(!/^\d{4,8}$/.test(vista.pinNt||"")){ vista.errNt="Escribe tu PIN, el mismo con el que entras en la app."; render(); return; }
+  vista.firmando=true; vista.errNt=""; render();
+  try{ const j=await api("notifFirmar",{id, pin:vista.pinNt, huella:x.huella, conEstado:true}); vista.firmando=false; vista.pinNt=""; if(j.datos) aplicarEstado(j.datos); else await recargar(); render(); window.scrollTo(0,0); toast("Firmado"); }
+  catch(e){ vista.firmando=false; if(!vista.sesion) return; vista.pinNt=""; vista.errNt=e.message||"No se ha podido firmar. Vuelve a probar."; render(); }
+}
+function vNotisEmp(){
+  const x = vista.ntVer && S.notis.find(y=>y.id===vista.ntVer);
+  if(x) return `<button class="enlace" data-a="ntLista">‹ Volver</button><h1>${esc(x.titulo)}</h1><p class="muted small">Enviada el ${esc(cuandoL(x.enviada))}</p>${cuerpoNoti(x)}
+    ${!x.firma ? "" : x.firmada ? `<div class="aviso ok" style="margin-top:16px"><strong>Firmado el ${esc(cuandoL(x.firmada))}</strong><br>He recibido y leído esta información.</div>`
+      : `<form data-f="notiFirma" data-id="${esc(x.id)}" novalidate class="bloque" style="margin-top:16px"><h2>Firmar</h2><p style="margin:6px 0 14px">Con tu PIN firmas que <strong>has recibido y leído esta información</strong>. Queda guardado tu nombre, el día y la hora.</p>
+      <label class="campo"><span>Tu PIN</span><input type="password" inputmode="numeric" name="nt_pin" value="${esc(vista.pinNt||"")}" maxlength="8" autocomplete="off" style="font-size:22px"></label>
+      ${vista.errNt?`<div class="aviso mal" style="margin-top:14px" role="alert">${esc(vista.errNt)}</div>`:""}
+      <button class="btn" style="width:100%;margin-top:16px" ${vista.firmando?"disabled":""}>${vista.firmando?"Firmando…":"He leído la información: firmar"}</button>
+      <p class="muted small" style="margin-top:12px">Si tienes dudas, habla con la oficina antes de firmar.</p></form>`}`;
+  return `${volverInicio()}<h1>Notificaciones</h1><ul class="lista" style="margin-top:18px">${S.notis.map(y=>`<li><div class="q"><strong>${esc(y.titulo)}</strong><span class="muted small">${esc(cuandoL(y.enviada))}</span></div><div class="acciones">${y.firma?(y.firmada?`<span class="chip ok">Firmado</span>`:`<span class="chip no">Por firmar</span>`):y.leida?"":`<span class="chip pend">Sin leer</span>`}<button class="btn sec chico" data-a="ntAbrir" data-id="${esc(y.id)}">${y.firma&&!y.firmada?"Leer y firmar":"Ver"}</button></div></li>`).join("")||`<li class="vacio">No tienes notificaciones.</li>`}</ul>`;
+}
+async function cargarNotis(){
+  const yo=vista.sesion&&vista.sesion.token; if(!yo) return;
+  NOT={...(NOT&&NOT.quien===yo?NOT:{}), quien:yo, error:null};
+  try{ const j=await api("notificaciones",{},!!NOT.datos); if(NOT&&NOT.quien===yo) NOT.datos=j; }
+  catch(e){ if(NOT&&NOT.quien===yo) NOT.error=e.message||"No se han podido cargar las notificaciones."; }
+  if(vista.sesion && vista.modulo==="notificaciones" && !vista.nt) render();
+}
+function destinatarios(){ const f=vista.nt, t=activos(); return f.quien==="todos" ? t : f.quien==="prod" ? t.filter(e=>NOT.datos.produccion.includes(e.id)) : t.filter(e=>f.emps.includes(e.id)); }
+function revisarNoti(){
+  const f=vista.nt; if(!f) return;
+  f.error = !f.titulo.trim() ? "Pon un título." : !f.texto.trim() ? "Escribe el texto." : /\[COMPLETAR/i.test(f.titulo+f.texto) ? "Al texto le falta algún dato: busca donde pone [COMPLETAR]." : !destinatarios().length ? "Elige a quién se la envías." : "";
+  if(!f.error) f.paso=2;
+  render(); if(!f.error) window.scrollTo(0,0);
+}
+async function enviarNoti(){
+  const f=vista.nt; if(!f||f.enviando) return; f.enviando=true; f.error=""; render();
+  try{ const j=await api("notifEnviar",{titulo:f.titulo, texto:f.texto, firma:f.firma==="si", emps:destinatarios().map(e=>e.id), rid:f.rid}); vista.nt=null; toast(`Enviada a ${j.personas} ${j.personas===1?"persona":"personas"}`); await cargarNotis(); render(); window.scrollTo(0,0); }
+  catch(e){ f.enviando=false; if(!vista.sesion) return; f.error=e.message||"No se ha podido enviar. Vuelve a probar."; render(); }
+}
+function vNotiNueva(){
+  const f=vista.nt, op=(c,v,t,sub)=>`<label class="opcion"><input type="radio" name="nt_${c}" value="${v}" data-nt ${f[c]===v?"checked":""}><span><strong>${t}</strong>${sub?`<span class="muted small">${sub}</span>`:""}</span></label>`;
+  const error=f.error?`<div class="aviso mal" style="margin-top:16px" role="alert">${esc(f.error)}</div>`:"";
+  if(f.paso===2){ const d=destinatarios(), sin=d.filter(e=>!NOT.datos.conAvisos.includes(e.id));
+    return `<button class="enlace" data-a="ntAtras">‹ Cambiar</button><h1>Revisa y envía</h1><p class="muted">Así lo verán. Una vez enviada no se puede cambiar el texto.</p>
+    <h2 style="margin-top:20px">${esc(f.titulo)}</h2>${cuerpoNoti(f)}
+    <div class="bloque" style="margin-top:16px"><p><strong>${d.length} ${d.length===1?"persona":"personas"}</strong> · ${f.firma==="si"?"tienen que firmar con su PIN":"solo leer"}</p><p class="muted small" style="margin-top:6px">${d.map(e=>esc(e.nombre)).join(", ")}</p></div>
+    ${sin.length?`<div class="aviso info" style="margin-top:16px"><strong>${sin.length===1?"Una persona no tiene":`${sin.length} personas no tienen`} activados los avisos en el móvil:</strong> ${sin.map(e=>esc(e.nombre)).join(", ")}. Lo verán al abrir la app.</div>`:""}
+    ${error}<div class="acciones" style="margin-top:18px"><button class="btn" data-a="ntEnviar" ${f.enviando?"disabled":""}>${f.enviando?"Enviando…":"Enviar"}</button><button class="enlace" data-a="ntAtras">Cambiar</button></div>`; }
+  return `<button class="enlace" data-a="ntCancelar">‹ Volver</button><h1>Nueva notificación</h1>
+  ${(NOT.datos.borradores||[]).length && !f.texto?`<div class="bloque" style="margin-top:18px"><h3>Textos preparados</h3><div class="acciones" style="margin-top:10px">${NOT.datos.borradores.map((x,i)=>`<button class="btn sec chico" data-a="ntBorrador" data-v="${i}">${esc(x.titulo)}</button>`).join("")}</div></div>`:""}
+  <form data-f="notiNueva" novalidate class="bloque" style="margin-top:18px">
+    <label class="campo"><span>Título</span><input type="text" name="nt_titulo" value="${esc(f.titulo)}" data-nt maxlength="100" autocomplete="off"></label>
+    <label class="campo" style="margin-top:14px"><span>Texto</span><textarea name="nt_texto" data-nt maxlength="15000" style="min-height:220px">${esc(f.texto)}</textarea></label>
+    <h3 style="margin-top:20px">¿Tienen que firmarla?</h3><div class="opciones">${op("firma","si","Sí, con su PIN","Firman «He recibido y leído esta información»")}${op("firma","no","No, solo leerla")}</div>
+    <h3 style="margin-top:20px">¿A quién?</h3><div class="opciones">${op("quien","todos","Toda la plantilla",`${activos().length} personas`)}${op("quien","prod","Producción",`${activos().filter(e=>NOT.datos.produccion.includes(e.id)).length} personas`)}${op("quien","elegir","Elegir personas")}</div>
+    ${f.quien==="elegir"?`<div class="opciones" style="margin-top:12px">${activos().map(e=>`<label class="opcion"><input type="checkbox" name="nt_emps" value="${e.id}" data-nt ${f.emps.includes(e.id)?"checked":""}><span>${esc(e.nombre)}</span></label>`).join("")}</div>`:""}
+    ${error}<div class="acciones" style="margin-top:18px"><button class="btn">Revisar antes de enviar</button><button type="button" class="enlace" data-a="ntCancelar">Cancelar</button></div>
+  </form>`;
+}
+function vNotisAdmin(){
+  const j=NOT&&NOT.datos;
+  if(!j) return `${volverInicio()}<h1>Notificaciones</h1>${NOT&&NOT.error?`<div class="aviso mal" style="margin-top:18px">${esc(NOT.error)} <button class="enlace" data-a="ntCargar">Volver a probar</button></div>`:`<p class="espera">Cargando…</p>`}`;
+  if(vista.nt) return vNotiNueva();
+  const hecho=(x,e)=>x.firma?e.firmada:e.leida, x=vista.ntVer && j.lista.find(y=>y.id===vista.ntVer);
+  if(x){ const faltan=x.envios.filter(e=>!hecho(x,e)), si=x.envios.filter(e=>hecho(x,e));
+    return `<button class="enlace" data-a="ntLista">‹ Volver</button><h1>${esc(x.titulo)}</h1><p class="muted small">Enviada el ${esc(cuandoL(x.enviada))}${x.retirada?` · <strong>Retirada el ${esc(cuandoL(x.retirada))}</strong>`:""}</p>
+    ${faltan.length?`<section><h2>${x.firma?"Faltan por firmar":"Sin leer"} (${faltan.length})</h2><ul class="lista">${faltan.map(e=>`<li><div class="q"><strong>${esc(e.nombre)}</strong><span class="muted small">${!emp(e.emp)||!activos().some(a=>a.id===e.emp)?"Ya no está en plantilla":e.leida?`La abrió el ${esc(cuandoL(e.leida))}`:"No la ha abierto"}${j.conAvisos.includes(e.emp)?"":" · sin avisos en el móvil"}</span></div></li>`).join("")}</ul>${x.retirada?"":`<button class="btn" style="margin-top:14px" data-a="ntRecordar" data-id="${esc(x.id)}">Mandar recordatorio</button>`}</section>`:`<div class="aviso ok" style="margin-top:16px"><strong>${x.firma?"Ha firmado todo el mundo.":"La ha leído todo el mundo."}</strong></div>`}
+    ${si.length?`<section><h2>${x.firma?"Han firmado":"La han leído"} (${si.length})</h2><ul class="lista">${si.map(e=>`<li><div class="q"><strong>${esc(e.nombre)}</strong><span class="muted small">${esc(cuandoL(hecho(x,e)))}${!x.firma?"":/^https:/.test(e.pdf||"")?` · <a href="${esc(e.pdf)}" target="_blank" rel="noopener">Ver PDF</a>`:" · PDF pendiente"}</span></div><span class="chip ok">${x.firma?"Firmado":"Leída"}</span></li>`).join("")}</ul>${x.firma&&si.some(e=>!e.pdf)?`<button class="btn sec chico" style="margin-top:12px" data-a="ntPdfs">Guardar en Drive los PDF que faltan</button>`:""}</section>`:""}
+    <section><h2>Texto enviado</h2>${cuerpoNoti(x)}</section>
+    ${x.retirada?"":vista.ntRetirar===x.id?`<div class="aviso mal" style="margin-top:18px">Dejará de verla quien no la haya ${x.firma?"firmado":"leído todavía y quien ya la leyó"}. Las firmas que ya hay se conservan.<div class="acciones" style="margin-top:10px"><button class="btn chico" data-a="ntRetirarSi" data-id="${esc(x.id)}">Sí, retirar</button><button class="enlace" data-a="ntNoRetirar">No</button></div></div>`:`<p style="margin-top:18px"><button class="enlace rojo" data-a="ntRetirar" data-id="${esc(x.id)}">Retirar esta notificación</button></p>`}`; }
+  return `${volverInicio()}<div style="display:flex;justify-content:space-between;align-items:flex-end;gap:12px;flex-wrap:wrap"><h1>Notificaciones</h1><button class="btn chico" data-a="ntNueva">Nueva notificación</button></div>
+  ${NOT.error?`<div class="aviso mal" style="margin-top:14px">${esc(NOT.error)}</div>`:""}
+  <ul class="lista" style="margin-top:18px">${j.lista.map(y=>{ const k=y.envios.filter(e=>hecho(y,e)).length; return `<li><div class="q"><strong>${esc(y.titulo)}</strong><span class="muted small">${esc(cuandoL(y.enviada))}</span></div><div class="acciones"><span class="chip ${y.retirada?"gris":k===y.envios.length?"ok":"pend"}">${y.retirada?"Retirada":`${k} de ${y.envios.length} ${y.firma?"firmadas":"leídas"}`}</span><button class="btn sec chico" data-a="ntAbrir" data-id="${esc(y.id)}">Ver</button></div></li>`; }).join("")||`<li class="vacio">Todavía no has enviado ninguna.</li>`}</ul>`;
 }
 
 /* ----- Viajes y Gasoil del administrador: corregir, añadir y borrar ----- */
@@ -1654,7 +1767,7 @@ async function activarAvisos(silencioso){
 /* ============ Arranque ============ */
 (async function(){
   try{ const t=localStorage.getItem(CLAVE_SESION); if(t) vista.sesion=JSON.parse(t); }catch(e){}
-  { const m=location.hash.slice(1); if(["vacaciones","empleados","horario","nominas","guardias","viajes"].includes(m)) vista.modulo=m; }
+  { const m=location.hash.slice(1); if(["vacaciones","empleados","horario","nominas","guardias","viajes","notificaciones"].includes(m)) vista.modulo=m; }
   render();
   if(vista.sesion && !vista.sesion.cambiarPin){
     const copia = copiaGuardada();
